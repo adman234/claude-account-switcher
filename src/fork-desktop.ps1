@@ -341,3 +341,53 @@ function Set-RemoteControlRestore($root, $liveIds, $fromAcctId = '') {
     } catch {}
     return $restored
 }
+
+# -- Open chosen sessions after a switch ----------------------------------------
+# Remote Control connects when a session is sent a message, not when it is
+# opened, and where the app's own restore at launch is off nothing reconnects
+# by itself. So after a switch the switcher opens the sessions listed in
+# ~/.claude-accounts/.open-after-switch (one local_<id> per line, e.g. a
+# phone "dispatcher"): each is then one message away from Remote Control.
+# No file, no change.
+function Get-OpenAfterSwitchIds {
+    $f = Join-Path $DtStore '.open-after-switch'
+    if (-not (Test-Path $f)) { return @() }
+    return @(Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } |
+             Where-Object { $_ -match '^local_[0-9A-Za-z_-]+$' } | Select-Object -Unique)
+}
+
+# Waits until the app's Code tab is up: the log shows the session restore pass
+# (or another late startup line) after the last "Starting app".
+function Wait-ClaudeCodeReady($log = (Join-Path $env:LOCALAPPDATA 'Claude\logs\main.log'), $timeoutSec = 60) {
+    $end = (Get-Date).AddSeconds($timeoutSec)
+    do {
+        try {
+            $lines = @(Get-Content -LiteralPath $log -Tail 3000 -ErrorAction Stop)
+            $start = -1
+            for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match '\] Starting app') { $start = $i; break } }
+            if ($start -ge 0) {
+                for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+                    if ($lines[$i] -match 'Remote Control restore after update|\[CCDScheduledTasks\] Renderer listener ready') { return $true }
+                }
+            }
+        } catch {}
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $end)
+    return $false
+}
+
+# -> number of sessions opened.
+function Open-SessionsAfterSwitch {
+    $ids = @(Get-OpenAfterSwitchIds)
+    if ($ids.Count -eq 0) { return 0 }
+    [void](Wait-ClaudeCodeReady)
+    Start-Sleep -Seconds 2
+    $n = 0
+    foreach ($id in $ids) {
+        try { Start-Process "claude://claude.ai/epitaxy/$id" -ErrorAction Stop; $n++; Start-Sleep -Seconds 2 } catch {}
+    }
+    if ($n -gt 0) {
+        Write-Host "Opened $n session(s) from .open-after-switch: send one a message to connect it to Remote Control." -ForegroundColor DarkGray
+    }
+    return $n
+}

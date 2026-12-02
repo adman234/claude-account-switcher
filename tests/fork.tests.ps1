@@ -143,6 +143,16 @@ Check 'without a previous account the phone-start record is kept' ((Text (Join-P
 Check 'switching back to the same account keeps it' ((Text (Join-Path $pd 'local_sp.json')) -match 'remoteControlSpawn')
 [void](Set-RemoteControlRestore $pr @('cli-sp') 'other-account')
 $sp = (Text (Join-Path $pd 'local_sp.json')) | ConvertFrom-Json
+Check 'no .open-after-switch file means nothing is opened' ((Open-SessionsAfterSwitch) -eq 0)
+Put (Join-Path $DtStore '.open-after-switch') "local_abc-1`r`n  local_abc-1 `r`nnot a session`r`nlocal_def`r`n"
+$oa = @(Get-OpenAfterSwitchIds)
+Check '.open-after-switch lists session ids once, skipping other lines' ($oa.Count -eq 2 -and $oa[0] -eq 'local_abc-1' -and $oa[1] -eq 'local_def')
+Remove-Item (Join-Path $DtStore '.open-after-switch') -Force
+$lg = Join-Path $Work 'main.log'
+Put $lg "x [info] Starting app {`n x [info] [CCD] Remote Control restore after update: {}`n x [info] Starting app {`n"
+Check 'not ready while the latest start has no startup line yet' (-not (Wait-ClaudeCodeReady $lg 1))
+Put $lg "x [info] Starting app {`n x [info] [CCD] Remote Control restore after update: {}`n"
+Check 'ready once the latest start logged its restore pass' (Wait-ClaudeCodeReady $lg 5)
 Check 'after a switch from another account it is dropped' ($null -eq $sp.remoteControlSpawn -and $sp.bridgeSessionIds[0] -eq 'cse_x' -and $sp.remoteControlUserEnabled -eq $true)
 
 # -- Sync-SharedFiles -------------------------------------------------------------------

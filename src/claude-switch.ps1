@@ -214,6 +214,7 @@ if ($check.Result -eq 'REJECTED' -and $chosen.State -ne 'SIGNEDIN') { $check.Res
 Write-Host ""
 if ($check.Result -eq 'OK') {
     Write-Host "Done - Claude is signed in as $($chosen.Email) (verified)." -ForegroundColor Green
+    [void](Open-SessionsAfterSwitch)   # fork
     Start-Sleep -Seconds 2; return
 }
 if ($check.Result -eq 'UNSURE') {
