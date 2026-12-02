@@ -143,6 +143,31 @@ Check 'without a previous account the phone-start record is kept' ((Text (Join-P
 Check 'switching back to the same account keeps it' ((Text (Join-Path $pd 'local_sp.json')) -match 'remoteControlSpawn')
 [void](Set-RemoteControlRestore $pr @('cli-sp') 'other-account')
 $sp = (Text (Join-Path $pd 'local_sp.json')) | ConvertFrom-Json
+# Scheduled tasks listed in .share-tasks follow you between accounts.
+$stS = Join-Path $Work 'stS'; $stT = Join-Path $Work 'stT'
+Put (Join-Path $stS 'config.json') '{"lastKnownAccountUuid":"acct-s"}'
+Put (Join-Path $stT 'config.json') '{"lastKnownAccountUuid":"acct-t"}'
+$stSrcFile = Join-Path $stS 'claude-code-sessions\acct-s\org-1\scheduled-tasks.json'
+$stDstFile = Join-Path $stT 'claude-code-sessions\acct-t\org-1\scheduled-tasks.json'
+Put $stSrcFile '{"scheduledTasks":[{"id":"wake","cronExpression":"*/15 * * * *","enabled":true,"permissionMode":"auto","approvedPermissions":[{"toolName":"X"}],"lastRunAt":"2026-01-01T00:00:00Z"},{"id":"private","enabled":true}],"recordedSkips":{}}'
+Put $stDstFile '{"scheduledTasks":[],"recordedSkips":{},"sundayAliasBoundaryStamped":true}'
+(Get-Item $stDstFile).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddHours(-1)
+Check 'no .share-tasks file means no tasks are shared' ((Sync-ScheduledTasks @($stS) $stT) -eq 0)
+Put (Join-Path $DtStore '.share-tasks') "wake`r`n"
+(Get-Item $stDstFile).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddHours(-1)
+$stn = Sync-ScheduledTasks @($stS) $stT
+$st = (Text $stDstFile) | ConvertFrom-Json
+$w = @($st.scheduledTasks)
+Check 'a listed task is copied, without its run history' ($stn -eq 1 -and $w.Count -eq 1 -and $w[0].id -eq 'wake' -and $w[0].permissionMode -eq 'auto' -and $null -eq $w[0].lastRunAt)
+Check 'its approvals stay a list and other keys are kept' ((Text $stDstFile) -match '"approvedPermissions":\s*\[' -and $st.sundayAliasBoundaryStamped -eq $true)
+Check 'tasks not listed in .share-tasks are not copied' (-not ($w | Where-Object { $_.id -eq 'private' }))
+Check 'a second sync changes nothing' ((Sync-ScheduledTasks @($stS) $stT) -eq 0)
+(Get-Item $stDstFile).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddHours(-1)
+Put $stSrcFile '{"scheduledTasks":[{"id":"wake","cronExpression":"0 * * * *","enabled":false,"approvedPermissions":[{"toolName":"X"}]}]}'
+[void](Sync-ScheduledTasks @($stS) $stT)
+$w2 = @(((Text $stDstFile) | ConvertFrom-Json).scheduledTasks)[0]
+Check 'settings follow a newer copy (schedule, on/off, mode)' ($w2.cronExpression -eq '0 * * * *' -and $w2.enabled -eq $false -and $null -eq $w2.permissionMode)
+Remove-Item (Join-Path $DtStore '.share-tasks') -Force
 Check 'no .open-after-switch file means nothing is opened' ((Open-SessionsAfterSwitch) -eq 0)
 Put (Join-Path $DtStore '.open-after-switch') "local_abc-1`r`n  local_abc-1 `r`nnot a session`r`nlocal_def`r`n"
 $oa = @(Get-OpenAfterSwitchIds)

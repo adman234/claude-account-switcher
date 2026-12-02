@@ -182,6 +182,8 @@ $shared = Sync-DesktopConfig $others $chosen.Profile
 if ($shared -gt 0) {
     Write-Host "Shared $shared MCP server/preference item(s) from your other accounts into $($chosen.Email)." -ForegroundColor DarkGray
 }
+$tasks = Sync-ScheduledTasks $others $chosen.Profile   # fork
+if ($tasks -gt 0) { Write-Host "Shared $tasks scheduled task(s) from .share-tasks into $($chosen.Email)." -ForegroundColor DarkGray }
 
 Write-Host "Loading complete profile for $($chosen.Email)..." -ForegroundColor Cyan
 if (-not (Copy-ClaudeProfile $chosen.Profile $root)) {

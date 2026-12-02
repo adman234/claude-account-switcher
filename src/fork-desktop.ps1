@@ -391,3 +391,106 @@ function Open-SessionsAfterSwitch {
     }
     return $n
 }
+
+# -- Scheduled tasks that follow you between accounts --------------------------
+# The app keeps each account's list of scheduled tasks in
+# claude-code-sessions\<account>\<org>\scheduled-tasks.json (the prompts
+# themselves are shared, in ~/.claude/scheduled-tasks). Tasks named in
+# ~/.claude-accounts/.share-tasks (one task id per line) are copied into the
+# account being loaded; for a task it already has, the settings (schedule,
+# on/off, model, permission mode, approvals) follow the most recently saved
+# copy. Run history is never copied. No file, no change.
+$DtTaskSettings = @('displayName', 'cronExpression', 'fireAt', 'enabled', 'filePath', 'cwd', 'useWorktree',
+                    'model', 'permissionMode', 'approvedPermissions')
+$DtTaskRuntime  = @('lastRunAt', 'lastScheduledFor', 'missedRunScanFloor')
+
+function Get-ShareTaskIds {
+    $f = Join-Path $DtStore '.share-tasks'
+    if (-not (Test-Path $f)) { return @() }
+    return @(Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } |
+             Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' } | Select-Object -Unique)
+}
+
+# -> number of task entries added or updated in $targetProfile.
+function Sync-ScheduledTasks($sourceProfiles, $targetProfile) {
+    $ids = @(Get-ShareTaskIds)
+    if ($ids.Count -eq 0) { return 0 }
+    $changed = 0
+    try {
+        $acct = Get-ProfileAccountId $targetProfile
+        if (-not $acct) { return 0 }
+        $tDirs = @(Get-SessionDirs $targetProfile | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acct })
+        if ($tDirs.Count -eq 0) { return 0 }
+
+        # Newest saved copy of each shared task, from every other profile.
+        $best = @{}
+        foreach ($sp in @($sourceProfiles)) {
+            if (-not $sp -or ($sp -eq $targetProfile)) { continue }
+            foreach ($d in @(Get-SessionDirs $sp)) {
+                $f = Join-Path $d 'scheduled-tasks.json'
+                if (-not (Test-Path -LiteralPath $f)) { continue }
+                try {
+                    $when = (Get-Item -LiteralPath $f).LastWriteTimeUtc
+                    $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+                    foreach ($e in @($j.scheduledTasks)) {
+                        if ($null -eq $e -or $ids -notcontains [string]$e.id) { continue }
+                        if (-not $best.ContainsKey([string]$e.id) -or $best[[string]$e.id].When -lt $when) {
+                            $best[[string]$e.id] = [pscustomobject]@{ Entry = $e; When = $when }
+                        }
+                    }
+                } catch {}
+            }
+        }
+        if ($best.Count -eq 0) { return 0 }
+
+        foreach ($d in $tDirs) {
+            $f = Join-Path $d 'scheduled-tasks.json'
+            try {
+                if (Test-Path -LiteralPath $f) {
+                    $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+                    $when = (Get-Item -LiteralPath $f).LastWriteTimeUtc
+                } else {
+                    $j = [pscustomobject]@{ scheduledTasks = @(); recordedSkips = [pscustomobject]@{} }
+                    $when = [datetime]::MinValue
+                }
+                $list = @($j.scheduledTasks | Where-Object { $null -ne $_ })
+                $n = 0
+                foreach ($id in $best.Keys) {
+                    $src  = $best[$id]
+                    $have = $list | Where-Object { [string]$_.id -eq $id } | Select-Object -First 1
+                    if (-not $have) {
+                        $copy = $src.Entry | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+                        foreach ($k in $DtTaskRuntime) { if ($copy.PSObject.Properties[$k]) { $copy.PSObject.Properties.Remove($k) } }
+                        $list += $copy; $n++
+                    } elseif ($src.When -gt $when) {
+                        $diff = $false
+                        foreach ($k in $DtTaskSettings) {
+                            $sv = $src.Entry.PSObject.Properties[$k]
+                            $tv = $have.PSObject.Properties[$k]
+                            $sj = if ($sv) { $sv.Value | ConvertTo-Json -Depth 20 -Compress } else { $null }
+                            $tj = if ($tv) { $tv.Value | ConvertTo-Json -Depth 20 -Compress } else { $null }
+                            if ($sj -eq $tj) { continue }
+                            if ($sv) {
+                                $val = $sv.Value | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+                                if ($sv.Value -is [array]) { $val = @($val) }
+                                if ($tv) { $have.$k = $val } else { $have | Add-Member -NotePropertyName $k -NotePropertyValue $val }
+                            } else { $have.PSObject.Properties.Remove($k) }
+                            $diff = $true
+                        }
+                        if ($diff) { $n++ }
+                    }
+                }
+                if ($n -gt 0) {
+                    $j.scheduledTasks = [object[]]$list
+                    $json = ConvertTo-Json -InputObject $j -Depth 30
+                    $chk = $json | ConvertFrom-Json                  # must still be valid JSON
+                    if (@($chk.scheduledTasks).Count -ne $list.Count) { continue }
+                    if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination ($f + '.pre-share') -Force -ErrorAction SilentlyContinue }
+                    [System.IO.File]::WriteAllText($f, $json, $DtUtf8)
+                    $changed += $n
+                }
+            } catch {}
+        }
+    } catch {}
+    return $changed
+}
