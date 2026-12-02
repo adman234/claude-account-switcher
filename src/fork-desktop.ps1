@@ -545,3 +545,24 @@ function Set-TasksDueAfterSwitch($root) {
     } catch {}
     return $armed
 }
+
+# -- Hands-free switch (claude-switch-to.ps1) ---------------------------------
+# The saved account named by $name: an exact email, or a part of one that
+# matches only one account. $null when none or several match.
+function Resolve-SwitchAccount([object[]]$list, [string]$name) {
+    if ([string]::IsNullOrWhiteSpace($name)) { return $null }
+    $n = $name.Trim()
+    $exact = @($list | Where-Object { $_.Email -ieq $n })
+    if ($exact.Count -eq 1) { return $exact[0] }
+    $part = @($list | Where-Object { $_.Email.IndexOf($n, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($part.Count -eq 1) { return $part[0] }
+    return $null
+}
+
+# The answer to one of claude-switch.ps1's questions. Any other question gets
+# '' (which cancels), so a new upstream prompt is never answered "yes" by accident.
+function Get-SwitchAnswer([string]$prompt, [int]$pick) {
+    if ($prompt -match '^Pick an account number') { return [string]$pick }
+    if ($prompt -match '^Go back to .* now\? \[Y/n\]') { return 'y' }
+    return ''
+}

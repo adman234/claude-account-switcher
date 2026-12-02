@@ -203,6 +203,31 @@ Check 'the most recently edited shared file wins' ((Text (Join-Path $main 'CLAUD
 Check 'the replaced copy is kept as .pre-sync' ((Text (Join-Path $main 'CLAUDE.md.pre-sync')) -eq 'old')
 Check 'a folder missing a shared file gets it' ((Test-Path (Join-Path $main 'settings.json')) -and $c -eq 2)
 
+# Hands-free switch (claude-switch-to.ps1).
+$sw = @([pscustomobject]@{ Email = 'me@gmail.com' }, [pscustomobject]@{ Email = 'adam@work.org' }, [pscustomobject]@{ Email = 'claude@work.org' })
+Check 'an exact email picks that account' ((Resolve-SwitchAccount $sw 'ADAM@work.org').Email -eq 'adam@work.org')
+Check 'a unique part of an email picks that account' ((Resolve-SwitchAccount $sw 'gmail').Email -eq 'me@gmail.com' -and (Resolve-SwitchAccount $sw 'claude@').Email -eq 'claude@work.org')
+Check 'a part that matches several accounts, or none, picks nothing' ($null -eq (Resolve-SwitchAccount $sw 'work.org') -and $null -eq (Resolve-SwitchAccount $sw 'nobody') -and $null -eq (Resolve-SwitchAccount $sw ' '))
+Check 'the account question gets the chosen number' ((Get-SwitchAnswer 'Pick an account number (or Enter to cancel)' 3) -eq '3')
+Check 'a failed switch goes back' ((Get-SwitchAnswer 'Go back to me@gmail.com now? [Y/n]' 1) -eq 'y')
+Check 'every other question is answered no' ((Get-SwitchAnswer 'Switch anyway? [y/N]' 1) -eq '' -and (Get-SwitchAnswer 'Or type RESTORE to try this snapshot anyway (Enter to cancel)' 1) -eq '' -and (Get-SwitchAnswer 'Restore its saved snapshot over the live session anyway? [y/N]' 1) -eq '')
+$ask = Join-Path $Work 'ask.ps1'
+Put $ask '$r = Read-Host "Pick an account number (or Enter to cancel)"; "got $r"'
+function Read-Host { param([Parameter(Position = 0)][object]$Prompt) Get-SwitchAnswer ([string]$Prompt) 2 }
+$got = & $ask
+Remove-Item Function:\Read-Host
+Check 'a Read-Host function answers the prompts of a script it calls' ($got -eq 'got 2')
+foreach ($e in 'one@gmail.com', 'two@work.org') {
+    $ad = Join-Path $DtStore ($e -replace '@', '_')
+    New-Item -ItemType Directory -Force (Join-Path $ad 'profile') | Out-Null
+    Put (Join-Path $ad 'meta.json') ('{"email":"' + $e + '"}')
+}
+$swTo = Join-Path $PSScriptRoot '..\src\claude-switch-to.ps1'
+$dry = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $swTo -Account work -DryRun
+Check 'a dry run names the account and changes nothing' ($LASTEXITCODE -eq 0 -and "$dry" -match 'Would switch to two@work\.org')
+$bad = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $swTo -Account nobody -DryRun
+Check 'an unknown account is refused' ($LASTEXITCODE -eq 2 -and "$bad" -match 'No single saved account')
+
 Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { Write-Host "$fails check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all fork checks passed' -ForegroundColor Green

@@ -16,6 +16,7 @@ irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/inst
 | **Chosen sessions open after a switch.** Remote Control connects when a session is sent a message, not when it is opened, and on accounts where the app's own restore at launch is off nothing reconnects by itself. Once the switch is verified, the switcher opens each session listed in `~/.claude-accounts/.open-after-switch` (one `local_<id>` per line, such as the dispatcher below), so it is one message away from Remote Control. | `src/fork-desktop.ps1` | delete the file |
 | **Chosen scheduled tasks follow you between desktop accounts.** The app keeps each account's list of scheduled tasks separately (the prompts in `~/.claude/scheduled-tasks` are already shared). Tasks named in `~/.claude-accounts/.share-tasks` (one task id per line) are copied into the account being loaded; for a task it already has, the schedule, on/off, model, permission mode and tool approvals follow the most recently saved copy. Run history is never copied. | `src/fork-desktop.ps1` | delete the file |
 | **One-time scheduled tasks run after each switch.** A one-time task listed in `~/.claude-accounts/.run-after-switch` (one task id per line) is set to come due at the switch, while Claude is closed, so the app runs it once when it starts. Recurring tasks are left alone. | `src/fork-desktop.ps1` | delete the file |
+| **Hands-free switch.** `claude-switch-to.ps1 -Account <email or a unique part>` starts a detached copy of itself and returns at once; after `-DelaySeconds` (default 15) that copy runs the normal switcher with its questions answered: the chosen account, "no" to anything unusual (which cancels), and "yes" to going back after a failed switch. Lets a session (the dispatcher below) switch the PC from a phone. `-DryRun` only names the account. Log: `~/.claude-accounts/switch-to.log`. | `src/claude-switch-to.ps1`, `src/fork-desktop.ps1` | don't call it |
 | **MCP servers and preferences follow you between desktop accounts.** Adds missing MCP servers, merges allow-lists and starred sessions, and fills a few unset preferences, including "Connect new sessions to Remote Control". It never replaces or removes anything. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-pref-share` |
 | **The newest copy of a shared Code session wins.** If another account carried on with a session more recently, its entry replaces the older one, so the session opens at its latest messages. Upstream only adds entries. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-session-share` (all session sharing) |
 | **CLI shared files stay identical.** Where `CLAUDE.md`, `settings.json` and `keybindings.json` are plain copies instead of links, the most recently edited one is copied to the other account folders. The replaced file is kept as `<name>.pre-sync`. | `src/fork-cli.ps1` | (none) |
@@ -46,6 +47,10 @@ is what makes the app reconnect Remote Control. Put the task's id in both `~/.cl
 account has it) and `~/.claude-accounts/.run-after-switch` (so it runs once after each switch and costs nothing in
 between). A run started by the app has nobody to approve the message, so the task needs Auto mode.
 
+The dispatcher can also switch the PC's account ("switch the PC to claude@"): it runs
+`~/.claude-tools/claude-switch-to.ps1 -Account <name>`, replies, and is closed with the app about 15 seconds later. The
+wake task brings it back on the new account; open it on the phone under that account.
+
 ## How the fork is laid out (so upstream merges stay easy)
 
 All fork code is in **`src/fork-desktop.ps1`** and **`src/fork-cli.ps1`**. Upstream's files only get small
@@ -57,7 +62,7 @@ hooks, each marked with a `fork` comment:
 | `src/cc-common.ps1` | dot-sources `fork-cli.ps1` at the end; `$CcRawBase` points here |
 | `src/claude-switch.ps1` | records open sessions before closing Claude; calls `Sync-DesktopConfig` and `Sync-ScheduledTasks`; calls `Set-RemoteControlRestore` and `Set-TasksDueAfterSwitch` after loading the profile (`Set-RemoteControlRestore` also on "go back"); calls `Open-SessionsAfterSwitch` once the switch is verified |
 | `src/claude-code-switch.ps1` | calls `Sync-SharedFiles` after switching |
-| `install.ps1` | download URLs point here; also downloads `fork-*.ps1` |
+| `install.ps1` | download URLs point here; also downloads `fork-*.ps1` and `claude-switch-to.ps1` |
 | `uninstall.ps1`, `README.md` | URLs point here; README has a banner |
 | `VERSION` | upstream version plus a fourth number for the fork (`4.4.0.1`) |
 
