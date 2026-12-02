@@ -528,6 +528,9 @@ function Set-TasksDueAfterSwitch($root) {
                     if ($e.PSObject.Properties['cronExpression'] -and $e.cronExpression) { continue }
                     if ($e.PSObject.Properties['fireAt']) { $e.fireAt = $now } else { $e | Add-Member -NotePropertyName fireAt -NotePropertyValue $now }
                     if ($e.PSObject.Properties['enabled']) { $e.enabled = $true } else { $e | Add-Member -NotePropertyName enabled -NotePropertyValue $true }
+                    # The app skips a one-time task that already has a run recorded,
+                    # so drop the last run before arming it again.
+                    foreach ($p in $DtTaskRuntime) { $e.PSObject.Properties.Remove($p) }
                     $n++
                 }
                 if ($n -gt 0) {
