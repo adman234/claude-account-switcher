@@ -29,7 +29,7 @@ $CcStore    = Join-Path $HOME '.claude-cc-accounts'
 $CcRegistry = Join-Path $CcStore 'accounts.json'
 $CcActive   = Join-Path $CcStore '.active'
 $CcUtf8     = New-Object System.Text.UTF8Encoding($false)
-$CcRawBase  = 'https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main'
+$CcRawBase  = 'https://raw.githubusercontent.com/adman234/claude-account-switcher/main'
 $CcKeychainService = 'Claude Code-credentials'
 
 # Folders/files every account folder shares with the main one, so settings,

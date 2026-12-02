@@ -1,0 +1,68 @@
+# About this fork
+
+This is [adman234/claude-account-switcher](https://github.com/adman234/claude-account-switcher), a fork of
+[karthiknl0/claude-account-switcher](https://github.com/karthiknl0/claude-account-switcher).
+It follows upstream and adds a few things on top. Installs and the daily update check come from this fork:
+
+```powershell
+irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/install.ps1 | iex
+```
+
+## What the fork adds
+
+| Feature | Where | Turn it off |
+| --- | --- | --- |
+| **Remote Control comes back after a desktop switch.** The switch force-closes Claude, so the Code sessions that were open lose Remote Control, and the app's own restore pass only covers a clean quit on the *same* account. The switcher notes the open sessions (from `~/.claude/sessions/<pid>.json`), then marks them in the new account so the app reopens them and reconnects Remote Control at launch. The app restores only the most recent few (about 4). Sessions where Remote Control was switched off by hand stay off. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-rc-restore` |
+| **MCP servers and preferences follow you between desktop accounts.** Adds missing MCP servers, merges allow-lists and starred sessions, and fills a few unset preferences, including "Connect new sessions to Remote Control". It never replaces or removes anything. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-pref-share` |
+| **The newest copy of a shared Code session wins.** If another account carried on with a session more recently, its entry replaces the older one, so the session opens at its latest messages. Upstream only adds entries. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-session-share` (all session sharing) |
+| **CLI shared files stay identical.** Where `CLAUDE.md`, `settings.json` and `keybindings.json` are plain copies instead of links, the most recently edited one is copied to the other account folders. The replaced file is kept as `<name>.pre-sync`. | `src/fork-cli.ps1` | (none) |
+
+## How the fork is laid out (so upstream merges stay easy)
+
+All fork code is in **`src/fork-desktop.ps1`** and **`src/fork-cli.ps1`**. Upstream's files only get small
+hooks, each marked with a `fork` comment:
+
+| Upstream file | Hook |
+| --- | --- |
+| `src/desktop-common.ps1` | dot-sources `fork-desktop.ps1` at the end; one line in `Sync-CodeSessions` calls `Update-NewerSessionEntry`; `$DtRawBase` points here |
+| `src/cc-common.ps1` | dot-sources `fork-cli.ps1` at the end; `$CcRawBase` points here |
+| `src/claude-switch.ps1` | records open sessions before closing Claude; calls `Sync-DesktopConfig`; calls `Set-RemoteControlRestore` after loading the profile (and on "go back") |
+| `src/claude-code-switch.ps1` | calls `Sync-SharedFiles` after switching |
+| `install.ps1` | download URLs point here; also downloads `fork-*.ps1` |
+| `uninstall.ps1`, `README.md` | URLs point here; README has a banner |
+| `VERSION` | upstream version plus a fourth number for the fork (`4.4.0.1`) |
+
+The fork's own tests are in `tests/fork.tests.ps1` (run by `.github/workflows/fork.yml`). Upstream's
+`ci.yml` is left exactly as upstream has it, and Renovate ignores it.
+
+## Syncing with upstream
+
+`.github/workflows/upstream-sync.yml` runs every Monday (or from the Actions tab):
+
+- **Clean merge:** it runs the tests and opens or updates a **"Sync upstream"** PR from `sync/upstream`.
+  Merge it with a *merge commit*, not a squash.
+- **Only `VERSION` conflicts:** it sets `VERSION` to `<upstream version>.1` and carries on.
+- **Any other conflict:** it opens one **"Upstream sync conflict"** issue (label `upstream-drift`)
+  that lists the files.
+
+To merge by hand:
+
+```bash
+git fetch upstream
+git switch main && git pull
+git merge upstream/main           # fix conflicts: keep upstream's change, re-add the "fork" hook lines
+pwsh tests/parse.ps1 && pwsh tests/fork.tests.ps1 && powershell -File tests/fork.tests.ps1
+git push
+```
+
+After a merge, bump the fork number in `VERSION` (`4.4.0.1` -> `4.4.0.2`) when installed copies should be
+offered the update.
+
+## What never goes in this repo
+
+- Account stores and sign-ins: `~/.claude-accounts`, `~/.claude-cc-accounts`, `~/.claude*` and profile
+  snapshots.
+- Personal helpers that live next to the installed scripts, such as a Remote Control server script.
+  `uninstall.ps1` deletes all of `~/.claude-tools`, so keep those somewhere else.
+
+Gitleaks scans every push and PR (`fork.yml`).

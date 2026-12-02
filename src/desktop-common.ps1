@@ -23,7 +23,7 @@
 
 $DtStore   = Join-Path $env:USERPROFILE '.claude-accounts'
 $DtCurrent = Join-Path $DtStore '.current'
-$DtRawBase = 'https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main'
+$DtRawBase = 'https://raw.githubusercontent.com/adman234/claude-account-switcher/main'
 $DtUtf8    = New-Object System.Text.UTF8Encoding($false)
 
 # Not account state: never copied into / deleted from a snapshot, and never

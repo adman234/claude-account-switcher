@@ -2,8 +2,8 @@
     Claude Account Switcher - uninstaller
 
     One-line uninstall:
-      Windows:        irm https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main/uninstall.ps1 | iex
-      macOS / Linux:  pwsh -c "irm https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main/uninstall.ps1 | iex"
+      Windows:        irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/uninstall.ps1 | iex
+      macOS / Linux:  pwsh -c "irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/uninstall.ps1 | iex"
 
     Removes the scripts, the Desktop shortcuts, and the commands added to your
     shell profiles (including the `claude` wrapper - `claude` then runs as the

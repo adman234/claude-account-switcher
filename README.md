@@ -1,6 +1,8 @@
 # Claude Account Switcher
 
-[![CI](https://github.com/karthiknl0/claude-account-switcher/actions/workflows/ci.yml/badge.svg)](https://github.com/karthiknl0/claude-account-switcher/actions/workflows/ci.yml)
+[![CI](https://github.com/adman234/claude-account-switcher/actions/workflows/ci.yml/badge.svg)](https://github.com/adman234/claude-account-switcher/actions/workflows/ci.yml) [![fork](https://github.com/adman234/claude-account-switcher/actions/workflows/fork.yml/badge.svg)](https://github.com/adman234/claude-account-switcher/actions/workflows/fork.yml)
+
+> **Fork** of [karthiknl0/claude-account-switcher](https://github.com/karthiknl0/claude-account-switcher) that follows upstream and adds a few desktop features (Remote Control restore after a switch, shared MCP servers and preferences). See [FORK.md](FORK.md).
 
 Switch between several **Claude** accounts you own (for example two Pro/Max
 accounts) and **keep working where you left off** when one hits its limit.
@@ -27,13 +29,13 @@ No npm needed. Nothing is uploaded anywhere — everything stays on your compute
 **Windows** — open **PowerShell** and paste:
 
 ```powershell
-irm https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/install.ps1 | iex
 ```
 
 **macOS / Linux** — needs [PowerShell](https://aka.ms/powershell) installed:
 
 ```bash
-pwsh -c "irm https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main/install.ps1 | iex"
+pwsh -c "irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/install.ps1 | iex"
 ```
 
 Then **open a new terminal window** so the commands load.
@@ -295,7 +297,7 @@ switcher says what happened and what to run — it does not fail silently.
 ## Uninstall
 
 ```powershell
-irm https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main/uninstall.ps1 | iex
+irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/uninstall.ps1 | iex
 ```
 
 Removes the scripts, shortcuts, commands and the status line entry. `claude`

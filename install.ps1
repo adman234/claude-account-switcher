@@ -3,9 +3,9 @@
 
     One-line install:
       Windows (PowerShell):
-        irm https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main/install.ps1 | iex
+        irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/install.ps1 | iex
       macOS / Linux (needs PowerShell - https://aka.ms/powershell):
-        pwsh -c "irm https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main/install.ps1 | iex"
+        pwsh -c "irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/install.ps1 | iex"
 
     Installs (Windows):
       - ~/.claude-tools/*.ps1 (desktop + Claude Code switchers)
@@ -29,8 +29,8 @@
 
 $Ref = 'main'
 if ($env:CLAUDE_SWITCHER_REF) { $Ref = $env:CLAUDE_SWITCHER_REF }
-$RawBase     = "https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/$Ref"
-$MainRawBase = 'https://raw.githubusercontent.com/karthiknl0/claude-account-switcher/main'
+$RawBase     = "https://raw.githubusercontent.com/adman234/claude-account-switcher/$Ref"
+$MainRawBase = 'https://raw.githubusercontent.com/adman234/claude-account-switcher/main'
 $ToolsDir    = Join-Path $HOME '.claude-tools'
 $SwitchPath  = Join-Path $ToolsDir 'claude-switch.ps1'
 $AddPath     = Join-Path $ToolsDir 'claude-add.ps1'
