@@ -12,10 +12,29 @@ irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/inst
 
 | Feature | Where | Turn it off |
 | --- | --- | --- |
-| **Remote Control comes back after a desktop switch.** The switch force-closes Claude, so the Code sessions that were open lose Remote Control, and the app's own restore pass only covers a clean quit on the *same* account. The switcher notes the open sessions (from `~/.claude/sessions/<pid>.json`), then marks them in the new account so the app reopens them and reconnects Remote Control at launch. The app restores only the most recent few (about 4). Sessions where Remote Control was switched off by hand stay off. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-rc-restore` |
+| **Remote Control comes back after a desktop switch.** The switch force-closes Claude, so the Code sessions that were open lose Remote Control, and the app's own restore pass only covers a clean quit on the *same* account. The switcher notes the open sessions (from `~/.claude/sessions/<pid>.json`) and turns Remote Control on for them and for every **pinned** session. The first few, pinned first and then the most recently active, are marked so the app reopens them at launch. Pinned sessions are included even if they weren't open. The app reopens about 4 (set another number in `~/.claude-accounts/.rc-restore-limit`); the rest connect when opened. Sessions where Remote Control was switched off by hand stay off. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-rc-restore` |
 | **MCP servers and preferences follow you between desktop accounts.** Adds missing MCP servers, merges allow-lists and starred sessions, and fills a few unset preferences, including "Connect new sessions to Remote Control". It never replaces or removes anything. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-pref-share` |
 | **The newest copy of a shared Code session wins.** If another account carried on with a session more recently, its entry replaces the older one, so the session opens at its latest messages. Upstream only adds entries. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-session-share` (all session sharing) |
 | **CLI shared files stay identical.** Where `CLAUDE.md`, `settings.json` and `keybindings.json` are plain copies instead of links, the most recently edited one is copied to the other account folders. The replaced file is kept as `<name>.pre-sync`. | `src/fork-cli.ps1` | (none) |
+
+## Waking stopped sessions from a phone: the dispatcher
+
+Remote Control only reaches desktop sessions whose process is running. The app can keep a wake-up link
+for idle sessions, but only for ones it puts to sleep itself, and Anthropic turns that on server-side. So a
+session that was stopped, or not among the few reopened after a switch, can't be reached from a phone.
+
+The workaround is a **dispatcher**: one small session (Haiku is plenty), **pinned**, whose only job is to
+wake other sessions. Because it is pinned, the switcher always reopens it with Remote Control on every
+account. Sidebar pins are shared between accounts by `Sync-DesktopConfig`. From the phone:
+
+> wake up the ha-grilla session
+
+The dispatcher finds the session with `list_sessions`, sends it a message (which starts it) and turns its
+Remote Control on. The app may ask you to approve that step, and you can do it from the phone. The
+session then appears in the phone's session list.
+
+To set one up: start a Code session with instructions for that role, set its model to Haiku, pin it,
+and leave Remote Control on.
 
 ## How the fork is laid out (so upstream merges stay easy)
 
