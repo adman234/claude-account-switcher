@@ -64,6 +64,7 @@ try {
     Invoke-RestMethod -Uri "$RawBase/src/claude-code-statusline.ps1" -OutFile $StatusCmdPath
     Invoke-RestMethod -Uri "$RawBase/src/claude-statusline.ps1"  -OutFile $StatusLinePath
     Invoke-RestMethod -Uri "$RawBase/src/cc-common.ps1"          -OutFile $CcCommonPath
+    Invoke-RestMethod -Uri "$RawBase/src/fork-cli.ps1"           -OutFile (Join-Path $ToolsDir 'fork-cli.ps1')       # fork
     if ($PlatformWin) {
         Invoke-RestMethod -Uri "$RawBase/src/desktop-common.ps1" -OutFile $DtCommonPath
         Invoke-RestMethod -Uri "$RawBase/src/claude-switch.ps1"  -OutFile $SwitchPath

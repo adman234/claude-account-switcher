@@ -87,6 +87,12 @@ if (-not $chosen.isDefault -and -not (Test-Path $chosen.dir)) {
 
 Set-ActiveAccount $chosen
 
+# fork: keep CLAUDE.md / settings.json identical across the account folders.
+try {
+    $syncedFiles = Sync-SharedFiles $(if ($reg.mainDir) { [string]$reg.mainDir } else { Join-Path $HOME '.claude' }) $list
+    if ($syncedFiles -gt 0) { Write-Host "Brought $syncedFiles shared file(s) (CLAUDE.md / settings.json) back in line." -ForegroundColor DarkGray }
+} catch {}
+
 Write-Host ""
 if ($active -and $chosen.dir -eq $active.dir) {
     Write-Host "Already on $($chosen.email)." -ForegroundColor Green

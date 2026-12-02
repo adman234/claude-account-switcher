@@ -463,3 +463,7 @@ function Format-Resets($u) {
     if ($parts.Count) { return ($parts -join '   |   ') }
     return $null
 }
+
+# Fork additions (adman234/claude-account-switcher) - see FORK.md.
+$CcForkFile = Join-Path $PSScriptRoot 'fork-cli.ps1'
+if (Test-Path $CcForkFile) { . $CcForkFile }
