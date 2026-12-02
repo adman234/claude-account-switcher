@@ -224,8 +224,60 @@ function Get-RcRestoreLimit {
     return 4
 }
 
+# The account a profile is signed in to ('' if unknown).
+function Get-ProfileAccountId($root) {
+    try {
+        return [string]((Get-Content (Join-Path $root 'config.json') -Raw -ErrorAction Stop | ConvertFrom-Json).lastKnownAccountUuid)
+    } catch { return '' }
+}
+
+# Removes one top-level key (scalar or flat {...} value) from a session file's
+# JSON TEXT, leaving every other byte as it was. -> new text, or $null if unsure.
+function Remove-TopLevelJsonKey($text, $name) {
+    $key = '"' + $name + '"'
+    if (([regex]::Matches($text, [regex]::Escape($key))).Count -ne 1) { return $null }
+    $val = '\s*:\s*(\{[^{}]*\}|true|false|null|-?[0-9.eE+-]+|"(?:[^"\\]|\\.)*")'
+    foreach ($rx in @([regex](',\s*' + [regex]::Escape($key) + $val), [regex]([regex]::Escape($key) + $val + '\s*,?'))) {
+        if ($rx.Matches($text).Count -eq 1) { return $rx.Replace($text, '', 1) }
+    }
+    return $null
+}
+
+# A Code session started from a phone or claude.ai ("remoteControlSpawn") is
+# tied to the Remote Control link of the account that started it. After a
+# switch the app tries to reattach that link under the new account, which
+# fails for good ("Previous session is unavailable") and leaves the session's
+# Remote Control switch locked off. Dropping the record makes it an ordinary
+# session, so the app opens a fresh link for the new account instead.
+# Only done when the account really changed. -> number of sessions changed.
+function Clear-ForeignRemoteControlSpawn($root, $fromAcctId) {
+    $acctId = Get-ProfileAccountId $root
+    if (-not $fromAcctId -or -not $acctId -or $fromAcctId -eq $acctId) { return 0 }
+    $n = 0
+    try {
+        foreach ($dir in @(Get-SessionDirs $root | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acctId })) {
+            foreach ($f in @(Get-ChildItem $dir -File -Force -Filter 'local_*.json' -ErrorAction SilentlyContinue)) {
+                try {
+                    $text = [System.IO.File]::ReadAllText($f.FullName)
+                    if ($text.IndexOf('"remoteControlSpawn"') -lt 0) { continue }
+                    $new = Remove-TopLevelJsonKey $text 'remoteControlSpawn'
+                    if ($null -eq $new) { continue }
+                    $chk = $new | ConvertFrom-Json                  # must still be valid JSON
+                    if ($chk.PSObject.Properties['remoteControlSpawn']) { continue }
+                    [System.IO.File]::WriteAllText($f.FullName, $new, $DtUtf8)
+                    $n++
+                } catch {}
+            }
+        }
+    } catch {}
+    return $n
+}
+
 # -> number of sessions marked to reopen with Remote Control at launch.
-function Set-RemoteControlRestore($root, $liveIds) {
+# $fromAcctId: the account that was live before the switch (see
+# Clear-ForeignRemoteControlSpawn); leave it out when the account didn't change.
+function Set-RemoteControlRestore($root, $liveIds, $fromAcctId = '') {
+    [void](Clear-ForeignRemoteControlSpawn $root $fromAcctId)
     if (Test-Path (Join-Path $DtStore '.no-rc-restore')) { return 0 }
     $want = @{}
     foreach ($i in @($liveIds)) { if ($i) { $want[([string]$i).ToLower()] = $true } }
@@ -238,9 +290,7 @@ function Set-RemoteControlRestore($root, $liveIds) {
         $dirs = @(Get-SessionDirs $root)
         # Only the account this profile belongs to: its folder is the one the
         # app lists, and its id is what the restore pass checks.
-        try {
-            $acctId = [string]((Get-Content (Join-Path $root 'config.json') -Raw -ErrorAction Stop | ConvertFrom-Json).lastKnownAccountUuid)
-        } catch { $acctId = '' }
+        $acctId = Get-ProfileAccountId $root
         if ($acctId) {
             $dirs = @($dirs | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acctId })
         }

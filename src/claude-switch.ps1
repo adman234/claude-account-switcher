@@ -125,6 +125,7 @@ if ($liveEmail -and -not $currentAcct) {
 # -- Perform the swap ----------------------------------------------------------
 # fork: note the open Code sessions, to bring their Remote Control back after.
 $liveCli = @(Get-LiveCodeSessionIds $root)
+$fromAcct = Get-ProfileAccountId $root   # fork
 Write-Host ""
 Write-Host "Closing Claude..." -ForegroundColor Cyan
 if (-not (Stop-Claude $root)) {
@@ -193,7 +194,7 @@ if (-not (Copy-ClaudeProfile $chosen.Profile $root)) {
 Set-CurrentMarker $chosen.Email
 
 # fork: reconnect Remote Control - pinned sessions first, then the open ones.
-$rcMarked = Set-RemoteControlRestore $root $liveCli
+$rcMarked = Set-RemoteControlRestore $root $liveCli $fromAcct
 if ($rcMarked -gt 0) {
     Write-Host "$rcMarked session(s) (pinned first) will reopen with Remote Control when Claude starts." -ForegroundColor DarkGray
 }

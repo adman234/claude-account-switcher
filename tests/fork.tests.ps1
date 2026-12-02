@@ -131,6 +131,20 @@ Remove-Item (Join-Path $DtStore '.rc-restore-limit') -Force
 Check 'pinned sessions alone are enough to act on' ((Set-RemoteControlRestore $pr @()) -ge 1)
 Check 'Get-LiveCodeSessionIds runs without a Claude app' ($null -ne @(Get-LiveCodeSessionIds $root))
 
+# Sessions started from a phone keep their old account's link: dropped only when the account changed.
+$o = '{"a":1,"remoteControlSpawn":{"ccrSessionId":"cse_x","rcChild":false},"s":"v"}'
+Check 'a flat object key is removed with its comma' ((Remove-TopLevelJsonKey $o 'remoteControlSpawn') -eq '{"a":1,"s":"v"}')
+Check 'a first key is removed with its comma' ((Remove-TopLevelJsonKey '{"k":true,"a":1}' 'k') -eq '{"a":1}')
+$spawn = '{"sessionId":"local_sp","cliSessionId":"cli-sp","bridgeSessionIds":["cse_x"],"remoteControlSpawn":{"ccrSessionId":"cse_x","folder":"C:\\w","rcChild":false},"lastActivityAt":5}'
+Put (Join-Path $pd 'local_sp.json') $spawn
+[void](Set-RemoteControlRestore $pr @('cli-sp'))
+Check 'without a previous account the phone-start record is kept' ((Text (Join-Path $pd 'local_sp.json')) -match 'remoteControlSpawn')
+[void](Set-RemoteControlRestore $pr @('cli-sp') $acct)
+Check 'switching back to the same account keeps it' ((Text (Join-Path $pd 'local_sp.json')) -match 'remoteControlSpawn')
+[void](Set-RemoteControlRestore $pr @('cli-sp') 'other-account')
+$sp = (Text (Join-Path $pd 'local_sp.json')) | ConvertFrom-Json
+Check 'after a switch from another account it is dropped' ($null -eq $sp.remoteControlSpawn -and $sp.bridgeSessionIds[0] -eq 'cse_x' -and $sp.remoteControlUserEnabled -eq $true)
+
 # -- Sync-SharedFiles -------------------------------------------------------------------
 $main = Join-Path $Work 'cli\main'; $d2 = Join-Path $Work 'cli\acct2'
 Put (Join-Path $main 'CLAUDE.md') 'old'
