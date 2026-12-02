@@ -123,6 +123,8 @@ if ($liveEmail -and -not $currentAcct) {
 }
 
 # -- Perform the swap ----------------------------------------------------------
+# fork: note the open Code sessions, to bring their Remote Control back after.
+$liveCli = @(Get-LiveCodeSessionIds $root)
 Write-Host ""
 Write-Host "Closing Claude..." -ForegroundColor Cyan
 if (-not (Stop-Claude $root)) {
@@ -190,6 +192,12 @@ if (-not (Copy-ClaudeProfile $chosen.Profile $root)) {
 # the live token can't be verified online).
 Set-CurrentMarker $chosen.Email
 
+# fork: reconnect Remote Control for the sessions that were open.
+$rcMarked = Set-RemoteControlRestore $root $liveCli
+if ($rcMarked -gt 0) {
+    Write-Host "Marked $rcMarked open session(s) to reconnect Remote Control when Claude starts." -ForegroundColor DarkGray
+}
+
 Write-Host "Reopening Claude..." -ForegroundColor Cyan
 if (-not (Start-Claude)) {
     Write-Host "Session swapped, but the Claude app wasn't found to relaunch - open it manually." -ForegroundColor Yellow
@@ -232,6 +240,7 @@ if ($live.State -eq 'SIGNEDIN' -and (Test-Path $backupProfile)) {
         Write-Host "Restoring the previous profile..." -ForegroundColor Cyan
         if ((Stop-Claude $root) -and (Copy-ClaudeProfile $backupProfile $root)) {
             if ($currentAcct) { Set-CurrentMarker $currentAcct.Email } else { Remove-Item $DtCurrent -Force -ErrorAction SilentlyContinue }
+            [void](Set-RemoteControlRestore $root $liveCli)   # fork
             [void](Start-Claude)
             Write-Host "Back on $prev." -ForegroundColor Green
         } else {
