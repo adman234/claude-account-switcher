@@ -15,6 +15,7 @@ irm https://raw.githubusercontent.com/adman234/claude-account-switcher/main/inst
 | **Remote Control comes back after a desktop switch.** The switch force-closes Claude, so the Code sessions that were open lose Remote Control, and the app's own restore pass only covers a clean quit on the *same* account. The switcher notes the open sessions (from `~/.claude/sessions/<pid>.json`) and turns Remote Control on for them and for every **pinned** session. The first few, pinned first and then the most recently active, are marked so the app reopens them at launch. Pinned sessions are included even if they weren't open. The app reopens about 4 (set another number in `~/.claude-accounts/.rc-restore-limit`); the rest connect when opened. Sessions where Remote Control was switched off by hand stay off. Sessions started from a phone or claude.ai are tied to the Remote Control link of the account that started them; after a switch to another account the app can't reattach that link and locks their switch off, so the switcher drops that record and the app opens a fresh link. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-rc-restore` |
 | **Chosen sessions open after a switch.** Remote Control connects when a session is sent a message, not when it is opened, and on accounts where the app's own restore at launch is off nothing reconnects by itself. Once the switch is verified, the switcher opens each session listed in `~/.claude-accounts/.open-after-switch` (one `local_<id>` per line, such as the dispatcher below), so it is one message away from Remote Control. | `src/fork-desktop.ps1` | delete the file |
 | **Chosen scheduled tasks follow you between desktop accounts.** The app keeps each account's list of scheduled tasks separately (the prompts in `~/.claude/scheduled-tasks` are already shared). Tasks named in `~/.claude-accounts/.share-tasks` (one task id per line) are copied into the account being loaded; for a task it already has, the schedule, on/off, model, permission mode and tool approvals follow the most recently saved copy. Run history is never copied. | `src/fork-desktop.ps1` | delete the file |
+| **One-time scheduled tasks run after each switch.** A one-time task listed in `~/.claude-accounts/.run-after-switch` (one task id per line) is set to come due at the switch, while Claude is closed, so the app runs it once when it starts. Recurring tasks are left alone. | `src/fork-desktop.ps1` | delete the file |
 | **MCP servers and preferences follow you between desktop accounts.** Adds missing MCP servers, merges allow-lists and starred sessions, and fills a few unset preferences, including "Connect new sessions to Remote Control". It never replaces or removes anything. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-pref-share` |
 | **The newest copy of a shared Code session wins.** If another account carried on with a session more recently, its entry replaces the older one, so the session opens at its latest messages. Upstream only adds entries. | `src/fork-desktop.ps1` | `~/.claude-accounts/.no-session-share` (all session sharing) |
 | **CLI shared files stay identical.** Where `CLAUDE.md`, `settings.json` and `keybindings.json` are plain copies instead of links, the most recently edited one is copied to the other account folders. The replaced file is kept as `<name>.pre-sync`. | `src/fork-cli.ps1` | (none) |
@@ -39,11 +40,11 @@ To set one up: start a Code session with instructions for that role, set its mod
 and leave Remote Control on. Put its `local_<id>` in `~/.claude-accounts/.open-after-switch` so it is opened after every switch;
 send it a message there ("hi" is enough) and it connects.
 
-To have it reconnect without you, add a scheduled task (every 15 minutes, Haiku, permission mode Auto) whose prompt
-checks the dispatcher with `get_session` and, only when its `remoteControlState` is `off`, sends it a short message:
-a message is what makes the app reconnect Remote Control. Put the task's id in `~/.claude-accounts/.share-tasks` so it
-exists on every account. A run started by the schedule has nobody to approve the message, so the task needs Auto mode
-(or an approval saved on the task).
+To have it reconnect without you, add a **one-time** scheduled task (Haiku, permission mode Auto) whose prompt checks
+the dispatcher with `get_session` and, only when its `remoteControlState` is `off`, sends it a short message: a message
+is what makes the app reconnect Remote Control. Put the task's id in both `~/.claude-accounts/.share-tasks` (so every
+account has it) and `~/.claude-accounts/.run-after-switch` (so it runs once after each switch and costs nothing in
+between). A run started by the app has nobody to approve the message, so the task needs Auto mode.
 
 ## How the fork is laid out (so upstream merges stay easy)
 
@@ -54,7 +55,7 @@ hooks, each marked with a `fork` comment:
 | --- | --- |
 | `src/desktop-common.ps1` | dot-sources `fork-desktop.ps1` at the end; one line in `Sync-CodeSessions` calls `Update-NewerSessionEntry`; `$DtRawBase` points here |
 | `src/cc-common.ps1` | dot-sources `fork-cli.ps1` at the end; `$CcRawBase` points here |
-| `src/claude-switch.ps1` | records open sessions before closing Claude; calls `Sync-DesktopConfig` and `Sync-ScheduledTasks`; calls `Set-RemoteControlRestore` after loading the profile (and on "go back"); calls `Open-SessionsAfterSwitch` once the switch is verified |
+| `src/claude-switch.ps1` | records open sessions before closing Claude; calls `Sync-DesktopConfig` and `Sync-ScheduledTasks`; calls `Set-RemoteControlRestore` and `Set-TasksDueAfterSwitch` after loading the profile (`Set-RemoteControlRestore` also on "go back"); calls `Open-SessionsAfterSwitch` once the switch is verified |
 | `src/claude-code-switch.ps1` | calls `Sync-SharedFiles` after switching |
 | `install.ps1` | download URLs point here; also downloads `fork-*.ps1` |
 | `uninstall.ps1`, `README.md` | URLs point here; README has a banner |

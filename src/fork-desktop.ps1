@@ -494,3 +494,51 @@ function Sync-ScheduledTasks($sourceProfiles, $targetProfile) {
     } catch {}
     return $changed
 }
+
+# -- One-time tasks that run after each switch ---------------------------------
+# A one-time scheduled task listed in ~/.claude-accounts/.run-after-switch (one
+# task id per line) is set to come due right now in the account just loaded,
+# while Claude is still closed; the app runs a task that came due while it was
+# closed when it starts. Used to wake a phone dispatcher once per switch
+# instead of on a timer. Recurring (cron) tasks are left alone.
+function Get-RunAfterSwitchIds {
+    $f = Join-Path $DtStore '.run-after-switch'
+    if (-not (Test-Path $f)) { return @() }
+    return @(Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } |
+             Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' } | Select-Object -Unique)
+}
+
+# -> number of tasks set to run.
+function Set-TasksDueAfterSwitch($root) {
+    $ids = @(Get-RunAfterSwitchIds)
+    if ($ids.Count -eq 0) { return 0 }
+    $armed = 0
+    try {
+        $acct = Get-ProfileAccountId $root
+        if (-not $acct) { return 0 }
+        $now = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        foreach ($d in @(Get-SessionDirs $root | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acct })) {
+            $f = Join-Path $d 'scheduled-tasks.json'
+            if (-not (Test-Path -LiteralPath $f)) { continue }
+            try {
+                $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+                $n = 0
+                foreach ($e in @($j.scheduledTasks)) {
+                    if ($null -eq $e -or $ids -notcontains [string]$e.id) { continue }
+                    if ($e.PSObject.Properties['cronExpression'] -and $e.cronExpression) { continue }
+                    if ($e.PSObject.Properties['fireAt']) { $e.fireAt = $now } else { $e | Add-Member -NotePropertyName fireAt -NotePropertyValue $now }
+                    if ($e.PSObject.Properties['enabled']) { $e.enabled = $true } else { $e | Add-Member -NotePropertyName enabled -NotePropertyValue $true }
+                    $n++
+                }
+                if ($n -gt 0) {
+                    $json = ConvertTo-Json -InputObject $j -Depth 30
+                    $chk = $json | ConvertFrom-Json                  # must still be valid JSON
+                    if (@($chk.scheduledTasks).Count -ne @($j.scheduledTasks).Count) { continue }
+                    [System.IO.File]::WriteAllText($f, $json, $DtUtf8)
+                    $armed += $n
+                }
+            } catch {}
+        }
+    } catch {}
+    return $armed
+}

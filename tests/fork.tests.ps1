@@ -168,6 +168,17 @@ Put $stSrcFile '{"scheduledTasks":[{"id":"wake","cronExpression":"0 * * * *","en
 $w2 = @(((Text $stDstFile) | ConvertFrom-Json).scheduledTasks)[0]
 Check 'settings follow a newer copy (schedule, on/off, mode)' ($w2.cronExpression -eq '0 * * * *' -and $w2.enabled -eq $false -and $null -eq $w2.permissionMode)
 Remove-Item (Join-Path $DtStore '.share-tasks') -Force
+
+# One-time tasks listed in .run-after-switch come due at the switch.
+Put $stDstFile '{"scheduledTasks":[{"id":"wake","fireAt":1000,"enabled":false,"permissionMode":"auto"},{"id":"cron","cronExpression":"0 * * * *","enabled":false},{"id":"other","fireAt":5,"enabled":false}],"recordedSkips":{}}'
+Check 'no .run-after-switch file means nothing is set to run' ((Set-TasksDueAfterSwitch $stT) -eq 0)
+Put (Join-Path $DtStore '.run-after-switch') "wake`r`ncron`r`n"
+$t0 = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+$dn = Set-TasksDueAfterSwitch $stT
+$ts = @(((Text $stDstFile) | ConvertFrom-Json).scheduledTasks)
+Check 'a listed one-time task is set to run now and switched on' ($dn -eq 1 -and $ts[0].fireAt -ge $t0 -and $ts[0].enabled -eq $true -and $ts[0].permissionMode -eq 'auto')
+Check 'recurring and unlisted tasks are left alone' ($ts[1].enabled -eq $false -and $ts[2].fireAt -eq 5 -and $ts[2].enabled -eq $false)
+Remove-Item (Join-Path $DtStore '.run-after-switch') -Force
 Check 'no .open-after-switch file means nothing is opened' ((Open-SessionsAfterSwitch) -eq 0)
 Put (Join-Path $DtStore '.open-after-switch') "local_abc-1`r`n  local_abc-1 `r`nnot a session`r`nlocal_def`r`n"
 $oa = @(Get-OpenAfterSwitchIds)

@@ -200,6 +200,8 @@ $rcMarked = Set-RemoteControlRestore $root $liveCli $fromAcct
 if ($rcMarked -gt 0) {
     Write-Host "$rcMarked session(s) (pinned first) will reopen with Remote Control when Claude starts." -ForegroundColor DarkGray
 }
+$due = Set-TasksDueAfterSwitch $root   # fork
+if ($due -gt 0) { Write-Host "$due scheduled task(s) from .run-after-switch will run when Claude starts." -ForegroundColor DarkGray }
 
 Write-Host "Reopening Claude..." -ForegroundColor Cyan
 if (-not (Start-Claude)) {
