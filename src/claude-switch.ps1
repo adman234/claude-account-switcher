@@ -174,6 +174,12 @@ if ($carried -gt 0) {
     Write-Host "Added $carried Code session(s) from your other accounts to $($chosen.Email)'s list." -ForegroundColor DarkGray
 }
 
+# fork: MCP servers, allow-lists and starred sessions follow you between accounts.
+$shared = Sync-DesktopConfig $others $chosen.Profile
+if ($shared -gt 0) {
+    Write-Host "Shared $shared MCP server/preference item(s) from your other accounts into $($chosen.Email)." -ForegroundColor DarkGray
+}
+
 Write-Host "Loading complete profile for $($chosen.Email)..." -ForegroundColor Cyan
 if (-not (Copy-ClaudeProfile $chosen.Profile $root)) {
     Write-Host "Could not load the selected profile. Restore the backup at $backup if needed." -ForegroundColor Red
