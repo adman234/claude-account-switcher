@@ -67,6 +67,7 @@ try {
     Invoke-RestMethod -Uri "$RawBase/src/fork-cli.ps1"           -OutFile (Join-Path $ToolsDir 'fork-cli.ps1')       # fork
     if ($PlatformWin) {
         Invoke-RestMethod -Uri "$RawBase/src/desktop-common.ps1" -OutFile $DtCommonPath
+        Invoke-RestMethod -Uri "$RawBase/src/fork-desktop.ps1"   -OutFile (Join-Path $ToolsDir 'fork-desktop.ps1')   # fork
         Invoke-RestMethod -Uri "$RawBase/src/claude-switch.ps1"  -OutFile $SwitchPath
         Invoke-RestMethod -Uri "$RawBase/src/claude-add.ps1"     -OutFile $AddPath
     }

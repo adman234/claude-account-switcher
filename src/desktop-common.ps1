@@ -567,6 +567,7 @@ function Wait-LiveAccount($root, $expectEmail, $seconds) {
 # profile that is about to be loaded, so any account can open and continue any
 # session. Rules that keep it safe:
 #   * add-only: an entry the target already has is never changed or replaced
+#     (fork: unless another account has a newer copy - Update-NewerSessionEntry)
 #   * a session the target account deleted (deleted_* marker, in this copy or
 #     in another saved copy of the same account) stays deleted
 #   * only the folder of the account the profile is signed in to is filled
@@ -634,7 +635,7 @@ function Sync-CodeSessions($sourceProfiles, $targetProfile) {
             foreach ($src in $sources) {
                 if ($src -eq $dest) { continue }
                 foreach ($f in @(Get-ChildItem $src -File -Force -Filter 'local_*.json' -ErrorAction SilentlyContinue)) {
-                    if ($have.ContainsKey($f.Name)) { continue }
+                    if ($have.ContainsKey($f.Name)) { $added += Update-NewerSessionEntry $f.FullName (Join-Path $dest $f.Name); continue }   # fork: newer entry wins
                     $id  = $f.BaseName.Substring(6)                       # after "local_"
                     $cli = Get-SessionCliId $f.FullName
                     if ($cli -and $haveCli.ContainsKey($cli)) { continue }
@@ -686,3 +687,7 @@ function Set-CurrentMarker($email) {
         [System.IO.File]::WriteAllText($DtCurrent, $email, $DtUtf8)
     } catch {}
 }
+
+# Fork additions (adman234/claude-account-switcher) - see FORK.md.
+$DtForkFile = Join-Path $PSScriptRoot 'fork-desktop.ps1'
+if (Test-Path $DtForkFile) { . $DtForkFile }
