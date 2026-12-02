@@ -107,6 +107,28 @@ Put (Join-Path $DtStore '.no-rc-restore') ''
 Check '.no-rc-restore turns it off' ((Set-RemoteControlRestore $root @('cli-e')) -eq 0)
 Remove-Item (Join-Path $DtStore '.no-rc-restore') -Force
 Check 'no open sessions means nothing to do' ((Set-RemoteControlRestore $root @()) -eq 0)
+
+# Pinned sessions come first and are restored even when they were not open.
+$pr  = Join-Path $Work 'rcpin'
+$pd  = Join-Path $pr "claude-code-sessions\$acct\$org"
+Put (Join-Path $pr 'config.json') ('{"lastKnownAccountUuid":"' + $acct + '"}')
+Put (Join-Path $pr 'claude_desktop_config.json') '{"preferences":{"epitaxyPrefs":{"starred-local-code-sessions":["local_pin"]}}}'
+Put (Join-Path $pd 'local_pin.json')   '{"sessionId":"local_pin","cliSessionId":"cli-pin","lastActivityAt":100}'
+Put (Join-Path $pd 'local_new.json')   '{"sessionId":"local_new","cliSessionId":"cli-new","lastActivityAt":900}'
+Put (Join-Path $pd 'local_mid.json')   '{"sessionId":"local_mid","cliSessionId":"cli-mid","lastActivityAt":500}'
+Put (Join-Path $pd 'local_idle.json')  '{"sessionId":"local_idle","cliSessionId":"cli-idle","lastActivityAt":999}'
+Put (Join-Path $DtStore '.rc-restore-limit') '2'
+$r = Set-RemoteControlRestore $pr @('cli-new', 'cli-mid')
+$pin = (Text (Join-Path $pd 'local_pin.json')) | ConvertFrom-Json
+$new = (Text (Join-Path $pd 'local_new.json')) | ConvertFrom-Json
+$mid = (Text (Join-Path $pd 'local_mid.json')) | ConvertFrom-Json
+Check 'the restore limit is honoured' ($r -eq 2)
+Check 'a pinned session is restored first, even if it was not open' ($pin.remoteControlUserEnabled -eq $true -and $pin.remoteControlLiveAtUpdateQuit.accountId -eq $acct)
+Check 'then the most recently active open session' ($new.remoteControlLiveAtUpdateQuit.accountId -eq $acct)
+Check 'open sessions past the limit get Remote Control on but are not reopened' ($mid.remoteControlUserEnabled -eq $true -and $null -eq $mid.remoteControlLiveAtUpdateQuit)
+Check 'sessions neither open nor pinned are untouched' ((Text (Join-Path $pd 'local_idle.json')) -notmatch 'remoteControl')
+Remove-Item (Join-Path $DtStore '.rc-restore-limit') -Force
+Check 'pinned sessions alone are enough to act on' ((Set-RemoteControlRestore $pr @()) -ge 1)
 Check 'Get-LiveCodeSessionIds runs without a Claude app' ($null -ne @(Get-LiveCodeSessionIds $root))
 
 # -- Sync-SharedFiles -------------------------------------------------------------------

@@ -192,10 +192,10 @@ if (-not (Copy-ClaudeProfile $chosen.Profile $root)) {
 # the live token can't be verified online).
 Set-CurrentMarker $chosen.Email
 
-# fork: reconnect Remote Control for the sessions that were open.
+# fork: reconnect Remote Control - pinned sessions first, then the open ones.
 $rcMarked = Set-RemoteControlRestore $root $liveCli
 if ($rcMarked -gt 0) {
-    Write-Host "Marked $rcMarked open session(s) to reconnect Remote Control when Claude starts." -ForegroundColor DarkGray
+    Write-Host "$rcMarked session(s) (pinned first) will reopen with Remote Control when Claude starts." -ForegroundColor DarkGray
 }
 
 Write-Host "Reopening Claude..." -ForegroundColor Cyan

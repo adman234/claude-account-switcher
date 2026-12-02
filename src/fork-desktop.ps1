@@ -135,18 +135,23 @@ function Sync-DesktopConfig($sourceProfiles, $targetProfile) {
 # their Remote Control link. The app has its own "restore at launch" pass, but
 # it only restores sessions it marked at a clean quit, for the SAME account,
 # within the last hour - so after a switch nothing comes back.
-# These two functions do that marking by hand:
 #   Get-LiveCodeSessionIds   - conversations whose Claude Code process is
-#                              running right now (from the --resume /
-#                              --session-id argument of each process the app
-#                              started from its own bundled CLI)
-#   Set-RemoteControlRestore - once the new profile is in place, marks those
-#                              sessions in it "Remote Control on" and "live at
-#                              quit" for the new account, so the app reopens
-#                              them and reconnects Remote Control at launch.
+#                              running right now (from <config>\sessions\<pid>.json
+#                              and the --resume / --session-id arguments of the
+#                              processes the app started from its bundled CLI)
+#   Set-RemoteControlRestore - once the new profile is in place:
+#       * every open session and every PINNED session gets Remote Control on
+#       * the first few of them, pinned first, then the most recently active,
+#         are also marked "live at quit" for the new account, so the app
+#         reopens them and reconnects Remote Control at launch. The rest
+#         connect as soon as they are opened.
+# Pinned = the app's starred-local-code-sessions list, which Sync-DesktopConfig
+# shares between accounts - so a pinned "dispatcher" session comes back on
+# every account and can wake the others from a phone (see FORK.md).
 # Notes:
-#   * the app restores only the most recently active few (4 by default - a
-#     limit it gets from Anthropic's servers); the rest reconnect when opened
+#   * the app restores at most a few sessions at launch (4 by default, a limit
+#     it gets from Anthropic's servers), so only that many are marked; put a
+#     different number in ~/.claude-accounts/.rc-restore-limit to change it
 #   * a session whose Remote Control was switched off by hand stays off
 #   * nothing happens on an account whose organization blocks Remote Control
 # Create ~/.claude-accounts/.no-rc-restore to turn this off.
@@ -199,13 +204,36 @@ function Set-TopLevelJsonValue($text, $obj, $name, $jsonValue) {
 }
 
 # -> number of sessions marked in $root (the live profile, already swapped in).
+# Sessions pinned in the profile at $root (the app's sidebar pins).
+function Get-PinnedCodeSessionIds($root) {
+    try {
+        $c = Read-DesktopConfig $root
+        return @($c.preferences.epitaxyPrefs.'starred-local-code-sessions' | Where-Object { $_ -is [string] -and $_ } |
+                 ForEach-Object { $_.ToLower() })
+    } catch { return @() }
+}
+
+function Get-RcRestoreLimit {
+    $f = Join-Path $DtStore '.rc-restore-limit'
+    try {
+        if (Test-Path $f) {
+            $n = [int]((Get-Content $f -Raw).Trim())
+            if ($n -ge 0) { return $n }
+        }
+    } catch {}
+    return 4
+}
+
+# -> number of sessions marked to reopen with Remote Control at launch.
 function Set-RemoteControlRestore($root, $liveIds) {
     if (Test-Path (Join-Path $DtStore '.no-rc-restore')) { return 0 }
     $want = @{}
     foreach ($i in @($liveIds)) { if ($i) { $want[([string]$i).ToLower()] = $true } }
-    if ($want.Count -eq 0) { return 0 }
-    $marked = 0
+    $pins = @{}
+    foreach ($i in @(Get-PinnedCodeSessionIds $root)) { $pins[$i] = $true }
+    if ($want.Count -eq 0 -and $pins.Count -eq 0) { return 0 }
     $now = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $restored = 0
     try {
         $dirs = @(Get-SessionDirs $root)
         # Only the account this profile belongs to: its folder is the one the
@@ -216,28 +244,50 @@ function Set-RemoteControlRestore($root, $liveIds) {
         if ($acctId) {
             $dirs = @($dirs | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acctId })
         }
+
+        # 1. Candidates: open or pinned, not archived, Remote Control not
+        #    switched off by hand.
+        $cands = @()
         foreach ($dir in $dirs) {
             $acct = Split-Path (Split-Path $dir -Parent) -Leaf
             foreach ($f in @(Get-ChildItem $dir -File -Force -Filter 'local_*.json' -ErrorAction SilentlyContinue)) {
                 try {
-                    $text = [System.IO.File]::ReadAllText($f.FullName)
-                    $j    = $text | ConvertFrom-Json
-                    $cli  = ([string]$j.cliSessionId).ToLower()
-                    if (-not $want.ContainsKey($f.BaseName.ToLower()) -and -not ($cli -and $want.ContainsKey($cli))) { continue }
+                    $id     = $f.BaseName.ToLower()
+                    $pinned = $pins.ContainsKey($id)
+                    $text   = [System.IO.File]::ReadAllText($f.FullName)
+                    $j      = $text | ConvertFrom-Json
+                    $cli    = ([string]$j.cliSessionId).ToLower()
+                    $open   = $want.ContainsKey($id) -or ($cli -and $want.ContainsKey($cli))
+                    if (-not ($open -or $pinned)) { continue }
                     if ($j.isArchived -or $j.remoteControlUserEnabled -eq $false) { continue }
-                    $mark = '{"at":' + $now + ',"accountId":"' + $acct + '"}'
-                    $new  = $text
-                    if ($j.remoteControlUserEnabled -ne $true) { $new = Set-TopLevelJsonValue $new $j 'remoteControlUserEnabled' 'true' }
-                    if ($null -ne $new) { $new = Set-TopLevelJsonValue $new ($new | ConvertFrom-Json) 'remoteControlLiveAtUpdateQuit' $mark }
-                    if ($null -eq $new) { continue }
-                    $chk = $new | ConvertFrom-Json                    # must still be valid JSON
-                    if ($chk.remoteControlUserEnabled -ne $true -or $chk.remoteControlLiveAtUpdateQuit.accountId -ne $acct) { continue }
-                    [System.IO.File]::WriteAllText($f.FullName, $new, $DtUtf8)
-                    $marked++
+                    $act = 0.0; if ($j.lastActivityAt) { $act = [double]$j.lastActivityAt }
+                    $cands += [pscustomobject]@{ Path = $f.FullName; Text = $text; Obj = $j; Acct = $acct; Pinned = $pinned; Activity = $act }
                 } catch {}
             }
         }
-    } catch {}
-    return $marked
-}
 
+        # 2. Pinned first, then the most recently active; the first $limit
+        #    are marked to reopen at launch, all get Remote Control on.
+        $limit = Get-RcRestoreLimit
+        $order = @($cands | Sort-Object -Property @{ Expression = 'Pinned'; Descending = $true }, @{ Expression = 'Activity'; Descending = $true })
+        for ($k = 0; $k -lt $order.Count; $k++) {
+            $c = $order[$k]
+            try {
+                $new = $c.Text
+                if ($c.Obj.remoteControlUserEnabled -ne $true) { $new = Set-TopLevelJsonValue $new $c.Obj 'remoteControlUserEnabled' 'true' }
+                $reopen = $k -lt $limit
+                if ($reopen -and $null -ne $new) {
+                    $mark = '{"at":' + $now + ',"accountId":"' + $c.Acct + '"}'
+                    $new  = Set-TopLevelJsonValue $new ($new | ConvertFrom-Json) 'remoteControlLiveAtUpdateQuit' $mark
+                }
+                if ($null -eq $new) { continue }
+                $chk = $new | ConvertFrom-Json                    # must still be valid JSON
+                if ($chk.remoteControlUserEnabled -ne $true) { continue }
+                if ($reopen -and $chk.remoteControlLiveAtUpdateQuit.accountId -ne $c.Acct) { continue }
+                if ($new -ne $c.Text) { [System.IO.File]::WriteAllText($c.Path, $new, $DtUtf8) }
+                if ($reopen) { $restored++ }
+            } catch {}
+        }
+    } catch {}
+    return $restored
+}
