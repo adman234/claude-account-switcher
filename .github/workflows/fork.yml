@@ -1,0 +1,43 @@
+# Checks for this fork's additions. Upstream's own suite stays in ci.yml
+# (left exactly as upstream has it, so syncing never conflicts there); this
+# workflow adds the fork tests and a secret scan.
+name: fork
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Fork tests (PowerShell 5.1 + 7)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Syntax / ASCII check - Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/parse.ps1
+      - name: Fork tests - Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/fork.tests.ps1
+      - name: Fork tests - PowerShell 7
+        shell: pwsh
+        run: ./tests/fork.tests.ps1
+
+  gitleaks:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

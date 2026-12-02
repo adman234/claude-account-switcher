@@ -1,0 +1,142 @@
+# Weekly merge of upstream (karthiknl0/claude-account-switcher) into this fork.
+#
+#   * Upstream has nothing new        -> nothing happens.
+#   * Upstream merges cleanly         -> the merge is tested here (upstream's
+#                                        suite + the fork tests, PowerShell 5.1
+#                                        and 7) and pushed to the sync/upstream
+#                                        branch with a PR to review and merge.
+#   * Only VERSION conflicts          -> resolved automatically to
+#                                        <upstream version>.1 (see FORK.md).
+#   * Anything else conflicts         -> one sticky "Upstream sync conflict"
+#                                        issue lists the files; merge by hand
+#                                        (FORK.md has the commands).
+#
+# A PR opened with the workflow token does not start other workflows, which is
+# why the tests run in this job and their result goes in the PR body.
+#
+# Mondays 06:00 UTC (same slot as the other forks' drift checks), or by hand.
+name: upstream-sync
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: windows-latest
+    permissions:
+      contents: write # push the sync/upstream branch
+      pull-requests: write # open / update the sync PR
+      issues: write # sticky conflict issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: https://github.com/karthiknl0/claude-account-switcher.git
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: true # needed to push the sync branch
+
+      - name: Merge upstream/main
+        id: merge
+        shell: bash
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream main
+          behind=$(git rev-list --count HEAD..upstream/main)
+          echo "upstream_head=$(git rev-parse --short upstream/main)" >> "$GITHUB_OUTPUT"
+          if [ "$behind" -eq 0 ]; then
+            echo "result=current" >> "$GITHUB_OUTPUT"
+            echo "Up to date with upstream." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git switch -c sync/upstream
+          if git merge --no-edit upstream/main; then
+            echo "result=merged" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          conflicts=$(git diff --name-only --diff-filter=U)
+          if [ "$conflicts" = "VERSION" ]; then
+            echo "$(git show upstream/main:VERSION | tr -d '\r\n').1" > VERSION
+            git add VERSION
+            git commit --no-edit
+            echo "result=merged" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git merge --abort
+          {
+            echo "result=conflict"
+            echo "conflicts<<EOF"
+            echo "$conflicts"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Tests - Windows PowerShell 5.1
+        id: test51
+        if: steps.merge.outputs.result == 'merged'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          ./tests/parse.ps1; if ($LASTEXITCODE) { exit 1 }
+          ./tests/fork.tests.ps1; if ($LASTEXITCODE) { exit 1 }
+
+      - name: Tests - PowerShell 7 (also upstream's suite)
+        id: test7
+        if: steps.merge.outputs.result == 'merged'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          ./tests/parse.ps1; if ($LASTEXITCODE) { exit 1 }
+          ./tests/fork.tests.ps1; if ($LASTEXITCODE) { exit 1 }
+          ./tests/desktop.tests.ps1 -Fixture "$env:RUNNER_TEMP\casfx" -Build; if ($LASTEXITCODE) { exit 1 }
+          ./tests/cli.tests.ps1; if ($LASTEXITCODE) { exit 1 }
+
+      - name: Push branch and open / update the PR
+        if: steps.merge.outputs.result == 'merged'
+        shell: bash
+        env:
+          T51: ${{ steps.test51.outcome }}
+          T7: ${{ steps.test7.outcome }}
+          HEAD_SHORT: ${{ steps.merge.outputs.upstream_head }}
+        run: |
+          git push --force origin sync/upstream
+          body=$(printf 'Merges upstream `%s` into the fork.\n\n| Tests | Result |\n| --- | --- |\n| Windows PowerShell 5.1 (syntax + fork) | %s |\n| PowerShell 7 (syntax + fork + upstream desktop/CLI) | %s |\n\nRun: %s\n\nMerge with a **merge commit** (not squash) so the fork keeps upstream history.' "$HEAD_SHORT" "$T51" "$T7" "$RUN_URL")
+          pr=$(gh pr list --head sync/upstream --state open --json number --jq '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "Sync upstream ($HEAD_SHORT)" --body "$body"
+          else
+            gh pr create --base main --head sync/upstream --title "Sync upstream ($HEAD_SHORT)" --body "$body"
+          fi
+          if [ "$T51" != "success" ] || [ "$T7" != "success" ]; then
+            echo "::error::Tests failed on the merged code - see the PR before merging."
+            exit 1
+          fi
+
+      - name: Report conflict (sticky issue)
+        if: steps.merge.outputs.result == 'conflict'
+        shell: bash
+        env:
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+          HEAD_SHORT: ${{ steps.merge.outputs.upstream_head }}
+        run: |
+          gh label create upstream-drift --color B60205 --description "Upstream changes need a manual merge" --force
+          body=$(printf 'Upstream `%s` does not merge cleanly. Conflicting files:\n\n```\n%s\n```\n\nMerge by hand - see FORK.md, "Syncing with upstream". Close this issue once merged.\n\nRun: %s' "$HEAD_SHORT" "$CONFLICTS" "$RUN_URL")
+          issue=$(gh issue list --label upstream-drift --state open --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --title "Upstream sync conflict ($HEAD_SHORT)"
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "Upstream sync conflict ($HEAD_SHORT)" --label upstream-drift --body "$body"
+          fi
+          exit 1

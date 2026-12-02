@@ -1,0 +1,126 @@
+# Tests for this fork's additions (src/fork-desktop.ps1, src/fork-cli.ps1).
+# Plain checks in the style of the upstream tests; no real Claude app or
+# account is touched - everything runs in a throw-away folder.
+#
+#   pwsh       tests/fork.tests.ps1
+#   powershell tests/fork.tests.ps1      (Windows PowerShell 5.1)
+param([string]$Work = (Join-Path ([System.IO.Path]::GetTempPath()) ('cas-fork-' + [guid]::NewGuid().ToString('N'))))
+
+$ErrorActionPreference = 'Stop'
+$repo  = Split-Path $PSScriptRoot -Parent
+$fails = 0
+$utf8  = New-Object System.Text.UTF8Encoding($false)
+
+function Check($name, $cond) {
+    if ($cond) { Write-Host "  ok    $name" -ForegroundColor Green }
+    else { Write-Host "  FAIL  $name" -ForegroundColor Red; $script:fails++ }
+}
+function Put($path, $text) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+    [System.IO.File]::WriteAllText($path, $text, $utf8)
+}
+function Text($path) { return [System.IO.File]::ReadAllText($path) }
+
+New-Item -ItemType Directory -Force -Path $Work | Out-Null
+$env:USERPROFILE = Join-Path $Work 'user'
+. (Join-Path $repo 'src\desktop-common.ps1')
+. (Join-Path $repo 'src\cc-common.ps1')
+New-Item -ItemType Directory -Force -Path $DtStore | Out-Null
+
+$acct  = '11111111-1111-1111-1111-111111111111'
+$other = '22222222-2222-2222-2222-222222222222'
+$org   = '33333333-3333-3333-3333-333333333333'
+
+Write-Host "Fork tests (PowerShell $($PSVersionTable.PSVersion))"
+
+# -- Hooks are loaded -----------------------------------------------------------
+foreach ($fn in 'Update-NewerSessionEntry', 'Sync-DesktopConfig', 'Get-LiveCodeSessionIds', 'Set-RemoteControlRestore', 'Sync-SharedFiles') {
+    Check "$fn is loaded through the upstream scripts" ([bool](Get-Command $fn -ErrorAction SilentlyContinue))
+}
+
+# -- Update-NewerSessionEntry -----------------------------------------------------
+$src = Join-Path $Work 'newer\src.json'; $dst = Join-Path $Work 'newer\dst.json'
+Put $src '{"title":"from other account","lastActivityAt":200}'
+Put $dst '{"title":"here","lastActivityAt":100}'
+Check 'a newer entry from another account replaces the older one' ((Update-NewerSessionEntry $src $dst) -eq 1 -and (Text $dst) -match 'from other account')
+Put $dst '{"title":"here","lastActivityAt":300}'
+Check 'an older entry does not replace a newer one' ((Update-NewerSessionEntry $src $dst) -eq 0 -and (Text $dst) -match '"here"')
+Put $dst '{"title":"archived here","lastActivityAt":100,"isArchived":true}'
+Check 'an entry archived here is left alone' ((Update-NewerSessionEntry $src $dst) -eq 0 -and (Text $dst) -match 'archived here')
+
+# -- Sync-CodeSessions uses it ------------------------------------------------------
+$pA = Join-Path $Work 'sync\A'; $pB = Join-Path $Work 'sync\B'
+Put (Join-Path $pA 'config.json') ('{"lastKnownAccountUuid":"' + $acct + '"}')
+Put (Join-Path $pA "claude-code-sessions\$acct\$org\local_s1.json") '{"cliSessionId":"c1","lastActivityAt":100,"title":"old"}'
+Put (Join-Path $pB "claude-code-sessions\$other\$org\local_s1.json") '{"cliSessionId":"c1","lastActivityAt":500,"title":"new"}'
+[void](Sync-CodeSessions @($pB) $pA)
+Check 'Sync-CodeSessions takes the newer copy of a shared session' ((Text (Join-Path $pA "claude-code-sessions\$acct\$org\local_s1.json")) -match '"new"')
+
+# -- Sync-DesktopConfig ------------------------------------------------------------
+$cS = Join-Path $Work 'cfg\src'; $cT = Join-Path $Work 'cfg\dst'
+Put (Join-Path $cS 'claude_desktop_config.json') '{"mcpServers":{"one":{"command":"a"}},"preferences":{"ccRemoteControlDefaultEnabled":true,"launchPreviewAllowedOrigins":["https://a.test"],"sidebarMode":"x"}}'
+Put (Join-Path $cT 'claude_desktop_config.json') '{"mcpServers":{"two":{"command":"b"}},"preferences":{"launchPreviewAllowedOrigins":["https://b.test"],"sidebarMode":"keep"}}'
+$n = Sync-DesktopConfig @($cS) $cT
+$t = Get-Content (Join-Path $cT 'claude_desktop_config.json') -Raw | ConvertFrom-Json
+Check 'MCP servers are added, existing ones kept' ($t.mcpServers.one -and $t.mcpServers.two)
+Check 'the Remote Control default follows to an account that never set it' ($t.preferences.ccRemoteControlDefaultEnabled -eq $true)
+Check 'allow-lists are merged as arrays' (@($t.preferences.launchPreviewAllowedOrigins).Count -eq 2)
+Check 'a preference the account already set is not overwritten' ($t.preferences.sidebarMode -eq 'keep' -and $n -ge 3)
+
+# -- Set-TopLevelJsonValue -----------------------------------------------------------
+$o = '{"a":1,"m":{"at":1,"accountId":"x"},"s":"v"}'
+Check 'a new top-level key is inserted first' ((Set-TopLevelJsonValue $o ($o | ConvertFrom-Json) 'k' 'true') -eq ('{"k":true,' + $o.Substring(1)))
+Check 'an existing flat object is replaced in place' ((Set-TopLevelJsonValue $o ($o | ConvertFrom-Json) 'm' '{"at":2}') -eq '{"a":1,"m":{"at":2},"s":"v"}')
+$nested = '{"a":{"k":1}}'
+Check 'a key that only exists nested is not touched' ($null -eq (Set-TopLevelJsonValue $nested ($nested | ConvertFrom-Json) 'k' 'true'))
+
+# -- Set-RemoteControlRestore ----------------------------------------------------------
+$root = Join-Path $Work 'rc'
+Put (Join-Path $root 'config.json') ('{"lastKnownAccountUuid":"' + $acct + '"}')
+$dir  = Join-Path $root "claude-code-sessions\$acct\$org"
+# Deeply nested values, unicode escapes and odd spacing must survive byte for byte.
+$uEsc   = [string][char]92 + 'u00e9'          # a JSON unicode escape, built so this file stays ASCII
+$byHost = '{"sessionId":"local_aaa","cliSessionId":"cli-a","title":"T ' + $uEsc + '","nested":{"list":[[1],[]],"empty":{}},"x":   1}'
+$byCli  = '{"sessionId":"local_bbb","cliSessionId":"cli-b","remoteControlLiveAtUpdateQuit":{"at":1,"accountId":"old"}}'
+Put (Join-Path $dir 'local_aaa.json') $byHost
+Put (Join-Path $dir 'local_bbb.json') $byCli
+Put (Join-Path $dir 'local_ccc.json') '{"sessionId":"local_ccc","cliSessionId":"cli-c","remoteControlUserEnabled":false}'
+Put (Join-Path $dir 'local_ddd.json') '{"sessionId":"local_ddd","cliSessionId":"cli-d","isArchived":true}'
+Put (Join-Path $dir 'local_eee.json') '{"sessionId":"local_eee","cliSessionId":"cli-e"}'
+$otherFile = Join-Path $root "claude-code-sessions\$other\$org\local_aaa.json"
+Put $otherFile $byHost
+
+$m = Set-RemoteControlRestore $root @('local_AAA', 'cli-b', 'cli-c', 'cli-d')
+$a = Text (Join-Path $dir 'local_aaa.json'); $aj = $a | ConvertFrom-Json
+$b = (Text (Join-Path $dir 'local_bbb.json')) | ConvertFrom-Json
+Check 'open sessions are marked (matched by app id and by CLI id)' ($m -eq 2)
+Check 'marked sessions get Remote Control on' ($aj.remoteControlUserEnabled -eq $true -and $b.remoteControlUserEnabled -eq $true)
+Check 'the restore mark names the account folder' ($aj.remoteControlLiveAtUpdateQuit.accountId -eq $acct -and $b.remoteControlLiveAtUpdateQuit.accountId -eq $acct)
+Check 'an older restore mark is replaced, not duplicated' (([regex]::Matches((Text (Join-Path $dir 'local_bbb.json')), 'remoteControlLiveAtUpdateQuit')).Count -eq 1)
+$stripped = $a -replace '^\{"remoteControlLiveAtUpdateQuit":\{[^{}]*\},', '{' -replace '^\{"remoteControlUserEnabled":true,', '{'
+Check 'every other byte of the session file is unchanged' ($stripped -eq $byHost)
+Check 'Remote Control switched off by hand stays off' ((Text (Join-Path $dir 'local_ccc.json')) -notmatch 'LiveAtUpdateQuit')
+Check 'archived sessions are not marked' ((Text (Join-Path $dir 'local_ddd.json')) -notmatch 'LiveAtUpdateQuit')
+Check 'sessions that were not open are not marked' ((Text (Join-Path $dir 'local_eee.json')) -notmatch 'LiveAtUpdateQuit')
+Check "another account's folder is never touched" ((Text $otherFile) -eq $byHost)
+Put (Join-Path $DtStore '.no-rc-restore') ''
+Check '.no-rc-restore turns it off' ((Set-RemoteControlRestore $root @('cli-e')) -eq 0)
+Remove-Item (Join-Path $DtStore '.no-rc-restore') -Force
+Check 'no open sessions means nothing to do' ((Set-RemoteControlRestore $root @()) -eq 0)
+Check 'Get-LiveCodeSessionIds runs without a Claude app' ($null -ne @(Get-LiveCodeSessionIds $root))
+
+# -- Sync-SharedFiles -------------------------------------------------------------------
+$main = Join-Path $Work 'cli\main'; $d2 = Join-Path $Work 'cli\acct2'
+Put (Join-Path $main 'CLAUDE.md') 'old'
+Put (Join-Path $d2 'CLAUDE.md') 'new'
+(Get-Item (Join-Path $main 'CLAUDE.md')).LastWriteTime = (Get-Date).AddHours(-1)
+Put (Join-Path $d2 'settings.json') '{}'
+$c = Sync-SharedFiles $main @([pscustomobject]@{ dir = $d2 })
+Check 'the most recently edited shared file wins' ((Text (Join-Path $main 'CLAUDE.md')) -eq 'new')
+Check 'the replaced copy is kept as .pre-sync' ((Text (Join-Path $main 'CLAUDE.md.pre-sync')) -eq 'old')
+Check 'a folder missing a shared file gets it' ((Test-Path (Join-Path $main 'settings.json')) -and $c -eq 2)
+
+Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
+if ($fails) { Write-Host "$fails check(s) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'all fork checks passed' -ForegroundColor Green
+exit 0

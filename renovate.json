@@ -1,0 +1,9 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>adman234/renovate-config",
+    "local>adman234/renovate-config:automerge"
+  ],
+  "ignorePaths": [".github/workflows/ci.yml"],
+  "description": "ci.yml belongs to upstream (karthiknl0/claude-account-switcher): leave it to upstream so syncs do not conflict."
+}
