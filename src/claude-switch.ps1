@@ -202,6 +202,7 @@ if ($rcMarked -gt 0) {
 }
 $due = Set-TasksDueAfterSwitch $root   # fork
 if ($due -gt 0) { Write-Host "$due scheduled task(s) from .run-after-switch will run when Claude starts." -ForegroundColor DarkGray }
+$rcIds = @(Set-RcReconnectAfterSwitch $root $liveCli)   # fork
 
 Write-Host "Reopening Claude..." -ForegroundColor Cyan
 if (-not (Start-Claude)) {
@@ -218,7 +219,7 @@ if ($check.Result -eq 'REJECTED' -and $chosen.State -ne 'SIGNEDIN') { $check.Res
 Write-Host ""
 if ($check.Result -eq 'OK') {
     Write-Host "Done - Claude is signed in as $($chosen.Email) (verified)." -ForegroundColor Green
-    [void](Open-SessionsAfterSwitch)   # fork
+    [void](Open-SessionsAfterSwitch $rcIds)   # fork
     Start-Sleep -Seconds 2; return
 }
 if ($check.Result -eq 'UNSURE') {

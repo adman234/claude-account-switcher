@@ -279,47 +279,13 @@ function Clear-ForeignRemoteControlSpawn($root, $fromAcctId) {
 function Set-RemoteControlRestore($root, $liveIds, $fromAcctId = '') {
     [void](Clear-ForeignRemoteControlSpawn $root $fromAcctId)
     if (Test-Path (Join-Path $DtStore '.no-rc-restore')) { return 0 }
-    $want = @{}
-    foreach ($i in @($liveIds)) { if ($i) { $want[([string]$i).ToLower()] = $true } }
-    $pins = @{}
-    foreach ($i in @(Get-PinnedCodeSessionIds $root)) { $pins[$i] = $true }
-    if ($want.Count -eq 0 -and $pins.Count -eq 0) { return 0 }
     $now = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $restored = 0
     try {
-        $dirs = @(Get-SessionDirs $root)
-        # Only the account this profile belongs to: its folder is the one the
-        # app lists, and its id is what the restore pass checks.
-        $acctId = Get-ProfileAccountId $root
-        if ($acctId) {
-            $dirs = @($dirs | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acctId })
-        }
-
-        # 1. Candidates: open or pinned, not archived, Remote Control not
-        #    switched off by hand.
-        $cands = @()
-        foreach ($dir in $dirs) {
-            $acct = Split-Path (Split-Path $dir -Parent) -Leaf
-            foreach ($f in @(Get-ChildItem $dir -File -Force -Filter 'local_*.json' -ErrorAction SilentlyContinue)) {
-                try {
-                    $id     = $f.BaseName.ToLower()
-                    $pinned = $pins.ContainsKey($id)
-                    $text   = [System.IO.File]::ReadAllText($f.FullName)
-                    $j      = $text | ConvertFrom-Json
-                    $cli    = ([string]$j.cliSessionId).ToLower()
-                    $open   = $want.ContainsKey($id) -or ($cli -and $want.ContainsKey($cli))
-                    if (-not ($open -or $pinned)) { continue }
-                    if ($j.isArchived -or $j.remoteControlUserEnabled -eq $false) { continue }
-                    $act = 0.0; if ($j.lastActivityAt) { $act = [double]$j.lastActivityAt }
-                    $cands += [pscustomobject]@{ Path = $f.FullName; Text = $text; Obj = $j; Acct = $acct; Pinned = $pinned; Activity = $act }
-                } catch {}
-            }
-        }
-
-        # 2. Pinned first, then the most recently active; the first $limit
-        #    are marked to reopen at launch, all get Remote Control on.
+        # Pinned first, then the most recently active; the first $limit are
+        # marked to reopen at launch, all get Remote Control on.
         $limit = Get-RcRestoreLimit
-        $order = @($cands | Sort-Object -Property @{ Expression = 'Pinned'; Descending = $true }, @{ Expression = 'Activity'; Descending = $true })
+        $order = @(Get-RcRestoreCandidates $root $liveIds)
         for ($k = 0; $k -lt $order.Count; $k++) {
             $c = $order[$k]
             try {
@@ -340,6 +306,80 @@ function Set-RemoteControlRestore($root, $liveIds, $fromAcctId = '') {
         }
     } catch {}
     return $restored
+}
+
+# -> the sessions of the account $root is signed in to that should have Remote
+#    Control after a switch: the ones that were open ($liveIds: local_<id> or
+#    CLI ids) and the pinned ones; not archived, Remote Control not switched off
+#    by hand. Pinned first, then the most recently active. Each item has
+#    Id (local_<id>), Path, Text, Obj, Acct, Pinned, Activity.
+function Get-RcRestoreCandidates($root, $liveIds) {
+    $want = @{}
+    foreach ($i in @($liveIds)) { if ($i) { $want[([string]$i).ToLower()] = $true } }
+    $pins = @{}
+    foreach ($i in @(Get-PinnedCodeSessionIds $root)) { $pins[$i] = $true }
+    if ($want.Count -eq 0 -and $pins.Count -eq 0) { return @() }
+    $cands = @()
+    try {
+        $dirs = @(Get-SessionDirs $root)
+        # Only the account this profile belongs to: its folder is the one the
+        # app lists, and its id is what the restore pass checks.
+        $acctId = Get-ProfileAccountId $root
+        if ($acctId) {
+            $dirs = @($dirs | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acctId })
+        }
+
+        foreach ($dir in $dirs) {
+            $acct = Split-Path (Split-Path $dir -Parent) -Leaf
+            foreach ($f in @(Get-ChildItem $dir -File -Force -Filter 'local_*.json' -ErrorAction SilentlyContinue)) {
+                try {
+                    $id     = $f.BaseName.ToLower()
+                    $pinned = $pins.ContainsKey($id)
+                    $text   = [System.IO.File]::ReadAllText($f.FullName)
+                    $j      = $text | ConvertFrom-Json
+                    $cli    = ([string]$j.cliSessionId).ToLower()
+                    $open   = $want.ContainsKey($id) -or ($cli -and $want.ContainsKey($cli))
+                    if (-not ($open -or $pinned)) { continue }
+                    if ($j.isArchived -or $j.remoteControlUserEnabled -eq $false) { continue }
+                    if ($j.scheduledTaskId) { continue }        # a task's own run: unattended, no Remote Control
+                    $act = 0.0; if ($j.lastActivityAt) { $act = [double]$j.lastActivityAt }
+                    $cands += [pscustomobject]@{ Id = $f.BaseName; Path = $f.FullName; Text = $text; Obj = $j; Acct = $acct; Pinned = $pinned; Activity = $act }
+                } catch {}
+            }
+        }
+    } catch {}
+    return @($cands | Sort-Object -Property @{ Expression = 'Pinned'; Descending = $true }, @{ Expression = 'Activity'; Descending = $true })
+}
+
+# -- Remote Control back on after a switch -------------------------------------
+# The app's own reconnect at launch is switched off server-side (its log says
+# "outcome":"gate_off"), and a session only reconnects when it is sent a
+# message. The app's Remote Control switch, though, can be turned on for any
+# session that is running, with no message. So after a switch:
+#   1. the switcher writes the sessions to bring back (Get-RcRestoreCandidates,
+#      at most Get-RcRestoreLimit) to ~/.claude-accounts/.rc-restore-ids and
+#      sets the one-time scheduled task "restore-remote-control" to come due
+#      $DtRcTaskDelaySec after the switch;
+#   2. once the app is up it opens those sessions, which starts them;
+#   3. the task (a short run in the app) turns their Remote Control switch on.
+# The task must exist in the account being loaded; Get-ShareTaskIds always
+# shares it. Create ~/.claude-accounts/.no-rc-reconnect to turn this off.
+$DtRcTaskId       = 'restore-remote-control'
+$DtRcIdsFile      = Join-Path $DtStore '.rc-restore-ids'
+$DtRcTaskDelaySec = 45
+
+function Test-RcReconnectOn { return -not (Test-Path (Join-Path $DtStore '.no-rc-reconnect')) }
+
+# -> local_<id>s written to .rc-restore-ids (also when the task is missing:
+#    the sessions are still opened, one message away from Remote Control).
+function Set-RcReconnectAfterSwitch($root, $liveIds) {
+    Remove-Item -LiteralPath $DtRcIdsFile -Force -ErrorAction SilentlyContinue
+    if (-not (Test-RcReconnectOn)) { return @() }
+    $ids = @(Get-RcRestoreCandidates $root $liveIds | Select-Object -First (Get-RcRestoreLimit) | ForEach-Object { $_.Id })
+    if ($ids.Count -eq 0) { return @() }
+    try { [System.IO.File]::WriteAllText($DtRcIdsFile, (($ids -join "`r`n") + "`r`n"), $DtUtf8) } catch { return @() }
+    [void](Set-TasksDue $root @($DtRcTaskId) ($DtRcTaskDelaySec * 1000))
+    return $ids
 }
 
 # -- Open chosen sessions after a switch ----------------------------------------
@@ -376,9 +416,13 @@ function Wait-ClaudeCodeReady($log = (Join-Path $env:LOCALAPPDATA 'Claude\logs\m
     return $false
 }
 
-# -> number of sessions opened.
-function Open-SessionsAfterSwitch {
-    $ids = @(Get-OpenAfterSwitchIds)
+# -> number of sessions opened. $rcIds: sessions that get Remote Control back
+# (Set-RcReconnectAfterSwitch); they are opened last-first, so the most
+# important one ends up in front.
+function Open-SessionsAfterSwitch($rcIds = @()) {
+    $rcIds = @($rcIds)
+    $ids = @(@(Get-OpenAfterSwitchIds) + @($rcIds[($rcIds.Count - 1)..0] | Where-Object { $_ }) | Select-Object -Unique)
+    if ($rcIds.Count -eq 0) { $ids = @(Get-OpenAfterSwitchIds) }
     if ($ids.Count -eq 0) { return 0 }
     [void](Wait-ClaudeCodeReady)
     Start-Sleep -Seconds 2
@@ -386,7 +430,9 @@ function Open-SessionsAfterSwitch {
     foreach ($id in $ids) {
         try { Start-Process "claude://claude.ai/epitaxy/$id" -ErrorAction Stop; $n++; Start-Sleep -Seconds 2 } catch {}
     }
-    if ($n -gt 0) {
+    if ($rcIds.Count -gt 0) {
+        Write-Host "Opened $($rcIds.Count) session(s); Remote Control comes back on for them in about a minute." -ForegroundColor DarkGray
+    } elseif ($n -gt 0) {
         Write-Host "Opened $n session(s) from .open-after-switch: send one a message to connect it to Remote Control." -ForegroundColor DarkGray
     }
     return $n
@@ -405,10 +451,14 @@ $DtTaskSettings = @('displayName', 'cronExpression', 'fireAt', 'enabled', 'fileP
 $DtTaskRuntime  = @('lastRunAt', 'lastScheduledFor', 'missedRunScanFloor')
 
 function Get-ShareTaskIds {
+    $ids = @()
+    if (Test-RcReconnectOn) { $ids += $DtRcTaskId }       # Remote Control back on after a switch
     $f = Join-Path $DtStore '.share-tasks'
-    if (-not (Test-Path $f)) { return @() }
-    return @(Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } |
-             Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' } | Select-Object -Unique)
+    if (Test-Path $f) {
+        $ids += @(Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } |
+                  Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' })
+    }
+    return @($ids | Select-Object -Unique)
 }
 
 # -> number of task entries added or updated in $targetProfile.
@@ -510,13 +560,19 @@ function Get-RunAfterSwitchIds {
 
 # -> number of tasks set to run.
 function Set-TasksDueAfterSwitch($root) {
-    $ids = @(Get-RunAfterSwitchIds)
+    return (Set-TasksDue $root @(Get-RunAfterSwitchIds) 0)
+}
+
+# Sets the one-time tasks $ids of the account $root is signed in to to come due
+# $delayMs from now. -> number of tasks set to run.
+function Set-TasksDue($root, $ids, $delayMs) {
+    $ids = @($ids)
     if ($ids.Count -eq 0) { return 0 }
     $armed = 0
     try {
         $acct = Get-ProfileAccountId $root
         if (-not $acct) { return 0 }
-        $now = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $now = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + [long]$delayMs
         foreach ($d in @(Get-SessionDirs $root | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -eq $acct })) {
             $f = Join-Path $d 'scheduled-tasks.json'
             if (-not (Test-Path -LiteralPath $f)) { continue }

@@ -180,6 +180,28 @@ Check 'a listed one-time task is set to run now and switched on' ($dn -eq 1 -and
 Check 'its last run is cleared so the app runs it again' (-not $ts[0].PSObject.Properties['lastRunAt'] -and -not $ts[0].PSObject.Properties['lastScheduledFor'])
 Check 'recurring and unlisted tasks are left alone' ($ts[1].enabled -eq $false -and $ts[2].fireAt -eq 5 -and $ts[2].enabled -eq $false)
 Remove-Item (Join-Path $DtStore '.run-after-switch') -Force
+
+# Remote Control back on after a switch: open sessions are listed for the
+# restore task, which is shared to every account and set to come due shortly.
+Check 'the restore task is always shared' (@(Get-ShareTaskIds) -contains $DtRcTaskId)
+$rcDir = Join-Path $stT 'claude-code-sessions\acct-t\org-1'
+Put (Join-Path $rcDir 'local_old.json')  '{"cliSessionId":"c-old","title":"old","lastActivityAt":100}'
+Put (Join-Path $rcDir 'local_new.json')  '{"cliSessionId":"c-new","title":"new","lastActivityAt":200}'
+Put (Join-Path $rcDir 'local_off.json')  '{"cliSessionId":"c-off","title":"off","lastActivityAt":300,"remoteControlUserEnabled":false}'
+Put (Join-Path $rcDir 'local_task.json') '{"cliSessionId":"c-task","title":"task","lastActivityAt":400,"scheduledTaskId":"x"}'
+Put (Join-Path $rcDir 'local_shut.json') '{"cliSessionId":"c-shut","title":"closed","lastActivityAt":500}'
+Put $stDstFile ('{"scheduledTasks":[{"id":"' + $DtRcTaskId + '","fireAt":1,"enabled":false,"lastRunAt":"2026-01-01T00:00:00.000Z"}],"recordedSkips":{}}')
+$t0 = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+$rc = @(Set-RcReconnectAfterSwitch $stT @('c-old', 'local_new', 'c-off', 'c-task'))
+Check 'open sessions are listed, newest first; closed, switched-off and task runs are not' (($rc -join ',') -eq 'local_new,local_old')
+Check 'the list is written for the task' (((Text $DtRcIdsFile) -split "`r`n" | Where-Object { $_ }) -join ',' -eq 'local_new,local_old')
+$rt = @(((Text $stDstFile) | ConvertFrom-Json).scheduledTasks)[0]
+Check 'the restore task comes due after a delay, on, with its last run cleared' ($rt.fireAt -ge ($t0 + $DtRcTaskDelaySec * 1000) -and $rt.enabled -eq $true -and -not $rt.PSObject.Properties['lastRunAt'])
+Put (Join-Path $DtStore '.no-rc-reconnect') ''
+Check '.no-rc-reconnect turns it off and clears the list' ((@(Set-RcReconnectAfterSwitch $stT @('c-old')).Count -eq 0) -and -not (Test-Path $DtRcIdsFile) -and -not (@(Get-ShareTaskIds) -contains $DtRcTaskId))
+Remove-Item (Join-Path $DtStore '.no-rc-reconnect') -Force
+Get-ChildItem $rcDir -Filter 'local_*.json' | Remove-Item -Force
+
 Check 'no .open-after-switch file means nothing is opened' ((Open-SessionsAfterSwitch) -eq 0)
 Put (Join-Path $DtStore '.open-after-switch') "local_abc-1`r`n  local_abc-1 `r`nnot a session`r`nlocal_def`r`n"
 $oa = @(Get-OpenAfterSwitchIds)
