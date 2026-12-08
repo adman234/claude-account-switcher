@@ -43,6 +43,7 @@ $StatusLinePath = Join-Path $ToolsDir 'claude-statusline.ps1'
 $CcCommonPath= Join-Path $ToolsDir 'cc-common.ps1'
 $DtCommonPath= Join-Path $ToolsDir 'desktop-common.ps1'
 $VersionPath = Join-Path $ToolsDir '.version'
+$ForkUpdating = Test-Path $VersionPath   # fork: an earlier install already made the shortcuts
 
 # -- Platform detection ($IsWindows etc. only exist on PowerShell Core/7+) -----
 $PlatformWin = $true; $PlatformMac = $false
@@ -70,6 +71,9 @@ try {
         Invoke-RestMethod -Uri "$RawBase/src/fork-desktop.ps1"   -OutFile (Join-Path $ToolsDir 'fork-desktop.ps1')   # fork
         Invoke-RestMethod -Uri "$RawBase/src/claude-switch.ps1"  -OutFile $SwitchPath
         Invoke-RestMethod -Uri "$RawBase/src/claude-switch-to.ps1" -OutFile (Join-Path $ToolsDir 'claude-switch-to.ps1')   # fork
+        Invoke-RestMethod -Uri "$RawBase/src/claude-wake.ps1"    -OutFile (Join-Path $ToolsDir 'claude-wake.ps1')    # fork
+        Invoke-RestMethod -Uri "$RawBase/src/fork-install.ps1"   -OutFile (Join-Path $ToolsDir 'fork-install.ps1')   # fork
+        . (Join-Path $ToolsDir 'fork-install.ps1')                                                                     # fork
         Invoke-RestMethod -Uri "$RawBase/src/claude-add.ps1"     -OutFile $AddPath
     }
 } catch {
@@ -171,9 +175,16 @@ __END__
         $cand = Join-Path $pkg.InstallLocation 'app\Claude.exe'
         if (Test-Path $cand) { $icon = "$cand,0" }
     }
+    # fork: the app's folder name changes with every app update, which blanks
+    # an icon taken from it. Use a copy kept with the scripts instead.
+    $icon = Get-ForkShortcutIcon $ToolsDir $icon                                     # fork
+    # fork: shortcuts are created on the first install only. Later installs
+    # update the ones still there and never bring back ones you deleted.
+    $shortcutsMade = $ForkUpdating -or (Test-Path (Join-Path $ToolsDir '.shortcuts-made'))   # fork
 
     $ws = New-Object -ComObject WScript.Shell
     function New-SwitchShortcut($name, $scriptPath, $desc) {
+        if ($shortcutsMade -and -not (Test-Path (Join-Path $desktop $name))) { return }   # fork
         $sc = $ws.CreateShortcut((Join-Path $desktop $name))
         $sc.TargetPath       = $psExe
         $sc.Arguments        = "-ExecutionPolicy Bypass -NoProfile -File `"$scriptPath`""
@@ -188,6 +199,7 @@ __END__
 
     # Launch shortcuts for the Claude Code CLI (open a console running the command).
     function New-ClaudeLaunchShortcut($name, $cliArgs, $desc) {
+        if ($shortcutsMade -and -not (Test-Path (Join-Path $desktop $name))) { return }   # fork
         $sc = $ws.CreateShortcut((Join-Path $desktop $name))
         $sc.TargetPath       = $psExe
         $sc.Arguments        = "-NoExit -Command `"claude $cliArgs`""
@@ -205,6 +217,7 @@ __END__
     } else {
         Write-Host "      (claude CLI not on PATH - skipped Claude Code launch shortcuts)" -ForegroundColor DarkGray
     }
+    Update-ForkShortcuts $desktop $ToolsDir $icon                                    # fork
 
     Write-Host ""
     Write-Host "Done! Claude Account Switcher is installed." -ForegroundColor Green
