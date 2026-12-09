@@ -46,14 +46,14 @@ jobs:
   unix:
     name: CLI switcher (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # macOS runners are often short of capacity, so macOS runs only in the weekly and manual runs,
+    # and a macOS failure there does not turn the run red.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        # macOS runners are often short of capacity (the job then fails without running), so
-        # macOS runs only in the weekly and manual runs, and its failure does not fail the run.
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
-    timeout-minutes: 30
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Syntax check
