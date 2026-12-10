@@ -65,6 +65,9 @@ jobs:
 
   canary:
     name: Newest Claude Code still compatible
+    # Checks only Claude Code itself (not this repo's code), so it runs in the weekly and
+    # manual runs; on every push and PR a new Claude release could turn unrelated changes red.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
