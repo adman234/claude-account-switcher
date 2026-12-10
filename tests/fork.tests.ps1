@@ -34,7 +34,7 @@ $org   = '33333333-3333-3333-3333-333333333333'
 Write-Host "Fork tests (PowerShell $($PSVersionTable.PSVersion))"
 
 # -- Hooks are loaded -----------------------------------------------------------
-foreach ($fn in 'Update-NewerSessionEntry', 'Sync-DesktopConfig', 'Get-LiveCodeSessionIds', 'Set-RemoteControlRestore', 'Sync-SharedFiles') {
+foreach ($fn in 'Update-NewerSessionEntry', 'Sync-DesktopConfig', 'Get-LiveCodeSessionIds', 'Set-RemoteControlRestore', 'Sync-SharedFiles', 'Close-ClaudeGracefully', 'Restore-AfterFailedLoad') {
     Check "$fn is loaded through the upstream scripts" ([bool](Get-Command $fn -ErrorAction SilentlyContinue))
 }
 
@@ -249,6 +249,38 @@ $dry = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $swTo -Account 
 Check 'a dry run names the account and changes nothing' ($LASTEXITCODE -eq 0 -and "$dry" -match 'Would switch to two@work\.org')
 $bad = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $swTo -Account nobody -DryRun
 Check 'an unknown account is refused' ($LASTEXITCODE -eq 2 -and "$bad" -match 'No single saved account')
+
+# -- Closing Claude cleanly (never touches a real app: only fakes and the flag) ----
+$gr = Join-Path $Work 'gc\root'
+$fake = @(
+    [pscustomobject]@{ Id = 1; ProcessName = 'Claude'; Path = 'C:\Program Files\WindowsApps\Claude_1_x64__x\app\Claude.exe' },
+    [pscustomobject]@{ Id = 2; ProcessName = 'Claude'; Path = 'C:\Program Files\WindowsApps\Claude_1_x64__x\app\Claude.exe' },
+    [pscustomobject]@{ Id = 3; ProcessName = 'claude'; Path = (Join-Path $gr 'claude-code\2.1\claude.exe') }
+)
+$lines = @{ 1 = '"Claude.exe"'; 2 = '"Claude.exe" --type=renderer'; 3 = '"claude.exe" --output-format stream-json' }
+$picked = @(Select-ClaudeMainProcess $fake $lines $gr)
+Check 'Stop-Claude asks the app to close before killing it' ((Get-Command Stop-Claude).Definition -match 'Close-ClaudeGracefully')
+Check 'a failed load in claude-switch.ps1 restores the backup' ((Text (Join-Path $repo 'src\claude-switch.ps1')) -match 'Restore-AfterFailedLoad \$root \$backup')
+Check 'only the main app process is asked to close (not helpers or the bundled CLI)' ($picked.Count -eq 1 -and $picked[0].Id -eq 1)
+Add-Type -TypeDefinition $DtRmSource
+Check 'the Restart Manager helper compiles' ([bool]('CasRestartManager' -as [type]))
+Put (Join-Path $DtStore '.no-graceful-close') ''
+Check '.no-graceful-close turns it off' ((Close-ClaudeGracefully $gr) -eq $false)
+Remove-Item (Join-Path $DtStore '.no-graceful-close') -Force
+
+# -- Restore-AfterFailedLoad ----------------------------------------------------------
+$fr = Join-Path $Work 'fail\root'; $fb = Join-Path $Work 'fail\backup'
+Put (Join-Path $fb 'profile\config.json') '{"who":"before"}'
+Put (Join-Path $fr 'config.json') '{"who":"half-loaded"}'
+Put (Join-Path $fr 'stray.txt') 'from the failed load'
+$script:started = 0
+function Start-Claude { $script:started++; return $true }
+$ok = Restore-AfterFailedLoad $fr $fb
+Check 'a failed load puts the previous profile back' ($ok -and (Text (Join-Path $fr 'config.json')) -match 'before' -and -not (Test-Path (Join-Path $fr 'stray.txt')))
+Check 'and reopens Claude' ($script:started -eq 1)
+$ok = Restore-AfterFailedLoad $fr (Join-Path $Work 'fail\no-backup')
+Check 'with no backup it still reopens Claude' (-not $ok -and $script:started -eq 2)
+Remove-Item Function:\Start-Claude
 
 Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { Write-Host "$fails check(s) failed" -ForegroundColor Red; exit 1 }
