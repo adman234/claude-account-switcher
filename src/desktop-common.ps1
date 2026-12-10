@@ -196,6 +196,7 @@ function Get-DesktopProcesses($root) {
 }
 
 function Stop-Claude($root) {
+    [void](Close-ClaudeGracefully $root)   # fork: let the app shut its sessions down first
     $watch = @((Get-CookiesPath $root), (Join-Path $root 'config.json')) | Where-Object { $_ }
     for ($i = 0; $i -lt 40; $i++) {
         $procs = Get-DesktopProcesses $root

@@ -188,6 +188,7 @@ if ($tasks -gt 0) { Write-Host "Shared $tasks scheduled task(s) from .share-task
 Write-Host "Loading complete profile for $($chosen.Email)..." -ForegroundColor Cyan
 if (-not (Copy-ClaudeProfile $chosen.Profile $root)) {
     Write-Host "Could not load the selected profile. Restore the backup at $backup if needed." -ForegroundColor Red
+    [void](Restore-AfterFailedLoad $root $backup)   # fork
     Start-Sleep -Seconds 3; return
 }
 

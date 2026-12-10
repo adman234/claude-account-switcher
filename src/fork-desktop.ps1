@@ -602,6 +602,109 @@ function Set-TasksDue($root, $ids, $delayMs) {
     return $armed
 }
 
+# -- Closing Claude cleanly ------------------------------------------------------
+# Upstream's Stop-Claude kills the app outright (Stop-Process -Force), so its
+# Code sessions, their Remote Control links and its MCP servers never get to
+# shut down. The app does quit cleanly when Windows asks it to close for an
+# update ("Windows session ending (close-app) - quitting the app" in its log,
+# after it has stopped its sessions and MCP servers), and that request is what
+# the Restart Manager's RmShutdown sends. So Stop-Claude first asks the app's
+# main process to close that way and waits for it; whatever is still running
+# afterwards is killed as before.
+# Create ~/.claude-accounts/.no-graceful-close to turn this off.
+$DtRmSource = @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class CasRestartManager {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RM_UNIQUE_PROCESS { public int dwProcessId; public uint StartLow; public uint StartHigh; }
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    static extern int RmStartSession(out uint handle, int flags, StringBuilder key);
+    [DllImport("rstrtmgr.dll")]
+    static extern int RmEndSession(uint handle);
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    static extern int RmRegisterResources(uint handle, uint nFiles, string[] files, uint nApps,
+                                          RM_UNIQUE_PROCESS[] apps, uint nServices, string[] services);
+    [DllImport("rstrtmgr.dll")]
+    static extern int RmShutdown(uint handle, uint flags, IntPtr progress);
+    // Asks one process to close the way Windows does before an update.
+    // -> 0 when it closed; a Win32 error code otherwise (351: it refused).
+    public static int Close(int pid, DateTime startTime) {
+        uint h;
+        int r = RmStartSession(out h, 0, new StringBuilder(64));
+        if (r != 0) return r;
+        try {
+            long ft = startTime.ToFileTime();
+            RM_UNIQUE_PROCESS p = new RM_UNIQUE_PROCESS();
+            p.dwProcessId = pid;
+            p.StartLow = (uint)(ft & 0xFFFFFFFF);
+            p.StartHigh = (uint)((ulong)ft >> 32);
+            r = RmRegisterResources(h, 0, null, 1, new RM_UNIQUE_PROCESS[] { p }, 0, null);
+            if (r != 0) return r;
+            return RmShutdown(h, 0, IntPtr.Zero);
+        } finally { RmEndSession(h); }
+    }
+}
+'@
+
+# The app's main (browser) process among $procs: named Claude, not the CLI
+# bundled in the profile, and not one of Electron's helpers (--type=...).
+# $cmdLines: process id -> command line.
+function Select-ClaudeMainProcess($procs, $cmdLines, $root) {
+    return @(@($procs) | Where-Object {
+        $p = $null
+        try { $p = [string]$_.Path } catch {}
+        $c = [string]$cmdLines[[int]$_.Id]
+        ($_.ProcessName -eq 'Claude') -and
+        -not ($root -and $p -and $p.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) -and
+        ($c -notmatch '--type=')
+    })
+}
+
+# -> $true if the app's main process quit cleanly within $timeoutSec.
+function Close-ClaudeGracefully($root, $timeoutSec = 15) {
+    if (Test-Path (Join-Path $DtStore '.no-graceful-close')) { return $false }
+    try {
+        $procs = @(Get-DesktopProcesses $root)
+        if ($procs.Count -eq 0) { return $false }
+        $cmd = @{}
+        foreach ($c in @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" -ErrorAction Stop)) {
+            $cmd[[int]$c.ProcessId] = [string]$c.CommandLine
+        }
+        $main = @(Select-ClaudeMainProcess $procs $cmd $root)
+        if ($main.Count -eq 0) { return $false }
+        if (-not ('CasRestartManager' -as [type])) { Add-Type -TypeDefinition $DtRmSource -ErrorAction Stop }
+        Write-Host "Asking Claude to close..." -ForegroundColor DarkGray
+        $closed = $true
+        foreach ($m in $main) {
+            # A refusal (non-zero result) is fine: whatever is still running
+            # after the wait is killed by Stop-Claude as before.
+            [void][CasRestartManager]::Close([int]$m.Id, $m.StartTime)
+            if (-not $m.WaitForExit($timeoutSec * 1000)) { $closed = $false }
+        }
+        return $closed
+    } catch { return $false }
+}
+
+# -- A failed load puts the previous profile back --------------------------------
+# If the chosen account's profile can't be copied in, upstream stops there with
+# Claude closed and the live profile partly replaced. After a switch started
+# from a phone (claude-switch-to.ps1) nobody is at the PC to fix that, so this
+# copies back the backup taken a moment earlier and reopens Claude.
+# -> $true if the previous profile was put back. Claude is reopened either way:
+#    a running app is the only way back in from a phone.
+function Restore-AfterFailedLoad($root, $backupDir) {
+    $bp = Join-Path $backupDir 'profile'
+    $ok = $false
+    if (Test-Path -LiteralPath $bp) { $ok = [bool](Copy-ClaudeProfile $bp $root) }
+    if ($ok) { Write-Host "Put the previous profile back." -ForegroundColor Yellow }
+    else { Write-Host "Could not put the previous profile back either; the backup is still at $bp" -ForegroundColor Red }
+    if (Start-Claude) { Write-Host "Reopened Claude." -ForegroundColor Yellow }
+    else { Write-Host "The Claude app wasn't found to reopen - open it manually." -ForegroundColor Yellow }
+    return $ok
+}
+
 # -- Hands-free switch (claude-switch-to.ps1) ---------------------------------
 # The saved account named by $name: an exact email, or a part of one that
 # matches only one account. $null when none or several match.
