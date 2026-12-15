@@ -63,11 +63,11 @@ hooks, each marked with a `fork` comment:
 
 | Upstream file | Hook |
 | --- | --- |
-| `src/desktop-common.ps1` | dot-sources `fork-desktop.ps1` at the end; one line in `Sync-CodeSessions` calls `Update-NewerSessionEntry`; one line in `Stop-Claude` calls `Close-ClaudeGracefully`; `$DtRawBase` points here |
+| `src/desktop-common.ps1` | dot-sources `fork-desktop.ps1` at the end, just before upstream's macOS block (which must stay last); one line in `Sync-CodeSessions` calls `Update-NewerSessionEntry`; one line in `Stop-Claude` calls `Close-ClaudeGracefully`; `$DtRawBase` points here |
 | `src/cc-common.ps1` | dot-sources `fork-cli.ps1` at the end; `$CcRawBase` points here |
 | `src/claude-switch.ps1` | records open sessions before closing Claude; calls `Sync-DesktopConfig` and `Sync-ScheduledTasks`; calls `Set-RemoteControlRestore` and `Set-TasksDueAfterSwitch` after loading the profile (`Set-RemoteControlRestore` also on "go back"); calls `Open-SessionsAfterSwitch` once the switch is verified; calls `Restore-AfterFailedLoad` when loading the chosen profile fails |
 | `src/claude-code-switch.ps1` | calls `Sync-SharedFiles` after switching |
-| `install.ps1` | download URLs point here; also downloads `fork-*.ps1` and `claude-switch-to.ps1` |
+| `install.ps1` | download URLs point here; one `# fork` line after upstream's download block fetches `fork-*.ps1`, `claude-switch-to.ps1` and `claude-wake.ps1` (with upstream's `Get-CasFile`) and loads `fork-install.ps1`; the shortcut hooks |
 | `uninstall.ps1`, `README.md` | URLs point here; README has a banner |
 | `VERSION` | upstream version plus a fourth number for the fork (`4.4.0.1`) |
 
